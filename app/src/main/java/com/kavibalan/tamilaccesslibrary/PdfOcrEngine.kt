@@ -95,7 +95,7 @@ internal object PdfOcrEngine {
                         try {
                             tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
                             tess.setImage(prepared)
-                            pageTexts[pageIndex] = tess.uTF8Text.orEmpty()
+                            pageTexts[pageIndex] = tess.getUTF8Text().orEmpty()
                         } finally {
                             if (prepared !== bitmap) prepared.recycle()
                             bitmap.recycle()
