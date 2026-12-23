@@ -48,6 +48,9 @@ import java.util.Random
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE }
 private enum class Language { TA, EN }
@@ -408,6 +411,8 @@ private fun TamilAccessApp() {
     var readerPages by remember { mutableStateOf(currentBook?.let { runCatching { pagesOf(loadBookText(context, it)) }.getOrDefault(emptyList()) } ?: emptyList()) }
     var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0).coerceAtLeast(0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
+    var importingPdf by remember { mutableStateOf(false) }
+    val importScope = rememberCoroutineScope()
     var speechState by remember { mutableStateOf("stopped") }
     val speechPrefs = remember { context.getSharedPreferences("speech_settings", android.content.Context.MODE_PRIVATE) }
     var speechRate by remember { mutableFloatStateOf(speechPrefs.getInt("speech_rate", 300).toFloat()) }
@@ -446,33 +451,53 @@ private fun TamilAccessApp() {
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            try {
-                val mime = context.contentResolver.getType(uri).orEmpty()
-                // Use the document provider's real display name, not the opaque URI path.
-                val original = context.contentResolver.query(
-                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-                )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
-                }?.takeIf { it.isNotBlank() }
-                    ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
-                    ?: if (isTa) "புதிய புத்தகம்" else "New book"
-                val extension = when {
-                    mime.contains("epub", true) || original.endsWith(".epub", true) -> ".epub"
-                    mime.startsWith("text/") || original.endsWith(".txt", true) -> ".txt"
-                    else -> error(if (isTa) "TXT அல்லது EPUB கோப்பை மட்டும் தேர்ந்தெடுக்கவும்." else "Please select a TXT or EPUB file.")
+            importScope.launch {
+                importingPdf = true
+                try {
+                    val mime = context.contentResolver.getType(uri).orEmpty()
+                    val original = context.contentResolver.query(
+                        uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                    }?.takeIf { it.isNotBlank() }
+                        ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+                        ?: if (isTa) "புதிய புத்தகம்" else "New book"
+                    val extension = when {
+                        mime.contains("pdf", true) || original.endsWith(".pdf", true) -> ".pdf"
+                        mime.contains("epub", true) || original.endsWith(".epub", true) -> ".epub"
+                        mime.startsWith("text/") || original.endsWith(".txt", true) -> ".txt"
+                        else -> error(if (isTa) "PDF, TXT அல்லது EPUB கோப்பைத் தேர்ந்தெடுக்கவும்." else "Please select a PDF, TXT or EPUB file.")
+                    }
+                    val safeName = "book_${System.currentTimeMillis()}"
+                    val savedName = withContext(Dispatchers.IO) {
+                        val source = File(context.filesDir, "$safeName$extension")
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            source.outputStream().use { output -> input.copyTo(output) }
+                        } ?: error("Could not open selected file")
+                        if (extension == ".pdf") {
+                            try {
+                                val extracted = PdfOcrEngine.extractText(context, source) { status ->
+                                    Handler(Looper.getMainLooper()).post { importMessage = status }
+                                }
+                                val textFile = File(context.filesDir, "$safeName.txt")
+                                textFile.writeText(extracted, Charsets.UTF_8)
+                                source.delete()
+                                textFile.name
+                            } catch (error: Exception) {
+                                source.delete()
+                                throw error
+                            }
+                        } else source.name
+                    }
+                    val item = BookItem(original, savedName)
+                    saveBook(context, item)
+                    books = books + item
+                    importMessage = if (isTa) "புத்தகம் வாசிப்பதற்காக உரையாக மாற்றிச் சேமிக்கப்பட்டது." else "Book text was extracted and saved for reading."
+                } catch (e: Exception) {
+                    importMessage = e.message ?: if (isTa) "கோப்பை இறக்குமதி செய்ய முடியவில்லை." else "Could not import the file."
+                } finally {
+                    importingPdf = false
                 }
-                val safeName = "book_${System.currentTimeMillis()}$extension"
-                val destination = File(context.filesDir, safeName)
-                context.contentResolver.openInputStream(uri)?.use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
-                    ?: error("Could not open selected file")
-                // Keep the exact filename (including extension) shown by the file manager in the library.
-                val title = original
-                val item = BookItem(title, safeName)
-                saveBook(context, item)
-                books = books + item
-                importMessage = if (isTa) "புத்தகம் நூலகத்தில் நிரந்தரமாகச் சேமிக்கப்பட்டது." else "Book saved permanently in your library."
-            } catch (e: Exception) {
-                importMessage = e.message ?: if (isTa) "கோப்பை இறக்குமதி செய்ய முடியவில்லை." else "Could not import the file."
             }
         }
     }
@@ -552,7 +577,7 @@ private fun TamilAccessApp() {
                     floatingActionButton = {
                         if (page == Page.LIBRARY) {
                             FloatingActionButton(
-                                onClick = { picker.launch(arrayOf("text/plain", "application/epub+zip", "application/octet-stream")) },
+                                onClick = { picker.launch(arrayOf("application/pdf", "text/plain", "application/epub+zip", "application/octet-stream")) },
                                 modifier = Modifier.semantics {
                                     contentDescription = if (isTa) "சேமிப்பு பக்கத்திலிருந்து TXT அல்லது EPUB புத்தகத்தை இறக்குமதி செய்ய கூட்டல் பொத்தானை இருமுறை தட்டவும்" else "Double tap Add to import a TXT or EPUB book from device storage"
                                 }
@@ -572,6 +597,7 @@ private fun TamilAccessApp() {
                             Text(if (isTa) "என் நூலகம்" else "My Library", fontSize = 26.sp, fontWeight = FontWeight.Bold)
                             Text(if (isTa) "கீழே உள்ள கூட்டல் பொத்தானைத் தட்டினால், சேமிப்பிடத்திலிருந்து TXT அல்லது EPUB கோப்பைத் தேர்ந்தெடுக்கலாம்." else "Tap the Add button below to choose a TXT or EPUB file from device storage.", modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
                             Text(if (isTa) "TXT அல்லது EPUB — இரண்டையும் ஒரே கூட்டல் பொத்தானில் இறக்குமதி செய்யலாம்." else "One Add button imports either TXT or EPUB.", fontSize = 14.sp)
+                            if (importingPdf) Text(if (isTa) "PDF வாசிக்கத் தயாராகிறது. தயவுசெய்து காத்திருக்கவும்." else "Preparing PDF for reading. Please wait.", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
                             if (importMessage.isNotBlank()) Text(importMessage, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
                             if (books.isEmpty()) {
                                 Spacer(Modifier.height(20.dp))
