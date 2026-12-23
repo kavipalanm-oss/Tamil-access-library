@@ -49,7 +49,7 @@ import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.sin
 
-private enum class Page { HOME, READER, LIBRARY, SETTINGS }
+private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE }
 private enum class Language { TA, EN }
 private data class BookItem(val title: String, val filename: String)
 
@@ -399,7 +399,9 @@ private fun TamilAccessApp() {
     var nameSaved by remember { mutableStateOf(profilePrefs.getBoolean("name_saved", false) && userName.isNotBlank()) }
     var showExitDialog by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.HOME) }
-    var dark by remember { mutableStateOf(appPrefs.getBoolean("dark_theme", false)) }
+    var dark by remember { mutableStateOf(appPrefs.getBoolean("dark_theme", true)) }
+    var largeText by remember { mutableStateOf(appPrefs.getBoolean("large_text", false)) }
+    var highContrast by remember { mutableStateOf(appPrefs.getBoolean("high_contrast", false)) }
     var books by remember { mutableStateOf(savedBooks(context)) }
     val readingPrefs = remember { context.getSharedPreferences("reading_progress", android.content.Context.MODE_PRIVATE) }
     var currentBook by remember { mutableStateOf(books.firstOrNull { it.filename == readingPrefs.getString("last_book", null) }) }
@@ -415,6 +417,8 @@ private fun TamilAccessApp() {
     val isTa = language == Language.TA
     LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).commit() }
     LaunchedEffect(dark) { appPrefs.edit().putBoolean("dark_theme", dark).commit() }
+    LaunchedEffect(largeText) { appPrefs.edit().putBoolean("large_text", largeText).commit() }
+    LaunchedEffect(highContrast) { appPrefs.edit().putBoolean("high_contrast", highContrast).commit() }
     LaunchedEffect(currentBook?.filename, pageNumber) {
         currentBook?.let { book ->
             readingPrefs.edit().putString("last_book", book.filename)
@@ -434,6 +438,7 @@ private fun TamilAccessApp() {
         when {
             showExitDialog -> showExitDialog = false
             !nameSaved -> showExitDialog = true
+            page == Page.APPEARANCE -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> showExitDialog = true
         }
@@ -472,7 +477,29 @@ private fun TamilAccessApp() {
         }
     }
 
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    val appColorScheme = when {
+        highContrast && dark -> darkColorScheme(
+            primary = Color.Yellow, onPrimary = Color.Black,
+            background = Color.Black, onBackground = Color.White,
+            surface = Color.Black, onSurface = Color.White,
+            secondary = Color.White, onSecondary = Color.Black
+        )
+        highContrast -> lightColorScheme(
+            primary = Color.Black, onPrimary = Color.White,
+            background = Color.White, onBackground = Color.Black,
+            surface = Color.White, onSurface = Color.Black,
+            secondary = Color.Black, onSecondary = Color.White
+        )
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
+    }
+    val currentDensity = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides currentDensity.copy(
+            fontScale = currentDensity.fontScale * if (largeText) 1.25f else 1f
+        )
+    ) {
+    MaterialTheme(colorScheme = appColorScheme) {
         Surface(Modifier.fillMaxSize()) {
             if (showExitDialog) {
                 AlertDialog(
@@ -613,7 +640,12 @@ private fun TamilAccessApp() {
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "அமைப்புகள்" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it; appPrefs.edit().putBoolean("dark_theme", it).commit() }) }
+                            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { page = Page.APPEARANCE }) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                                    Text(if (isTa) "வண்ணங்கள் மற்றும் தீம் மாறுபாடு" else "Appearance and Theme", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                    Text(if (isTa) "இருண்ட பயன்பாடு, எழுத்தளவு மற்றும் கான்ட்ராஸ்ட்" else "Dark mode, text size and contrast", modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
                             Spacer(Modifier.height(18.dp))
                             Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
                             Slider(
@@ -638,9 +670,43 @@ private fun TamilAccessApp() {
                             Text(if (isTa) "இயல்புநிலை குரல்: eSpeak NG ஆண் குரல்" else "Default voice: eSpeak NG male voice", fontSize = 14.sp)
                             TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "மொழி: தமிழ் (மாற்ற தட்டவும்)" else "Language: English (tap to change)") }
                         }
+                        Page.APPEARANCE -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
+                            TextButton(onClick = { page = Page.SETTINGS }) {
+                                Text(if (isTa) "அமைப்புகளுக்குத் திரும்பு" else "Back to Settings")
+                            }
+                            Text(if (isTa) "வண்ணங்கள் மற்றும் தீம் மாறுபாடு" else "Appearance and Theme", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(18.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (isTa) "இருண்ட பயன்பாடு" else "Dark mode", modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                                Switch(
+                                    checked = dark,
+                                    onCheckedChange = { dark = it },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = if (isTa) "இருண்ட பயன்பாடு, ${if (dark) "ஆன்" else "ஆஃப்"}" else "Dark mode, ${if (dark) "on" else "off"}"
+                                    }
+                                )
+                            }
+                            Spacer(Modifier.height(18.dp))
+                            Text(if (isTa) "எழுத்தளவு" else "Text size", fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = !largeText, onClick = { largeText = false })
+                                Text(if (isTa) "நார்மல்" else "Normal", modifier = Modifier.clickable { largeText = false }.padding(end = 16.dp))
+                                RadioButton(selected = largeText, onClick = { largeText = true })
+                                Text(if (isTa) "பெரிய எழுத்து" else "Large text", modifier = Modifier.clickable { largeText = true })
+                            }
+                            Spacer(Modifier.height(18.dp))
+                            Text(if (isTa) "கான்ட்ராஸ்ட்" else "Contrast", fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = !highContrast, onClick = { highContrast = false })
+                                Text(if (isTa) "நார்மல்" else "Normal", modifier = Modifier.clickable { highContrast = false }.padding(end = 16.dp))
+                                RadioButton(selected = highContrast, onClick = { highContrast = true })
+                                Text(if (isTa) "ஹை கான்ட்ராஸ்ட்" else "High contrast", modifier = Modifier.clickable { highContrast = true })
+                            }
+                        }
                     }
                 }
             }
         }
+    }
     }
 }
