@@ -1,6 +1,10 @@
 package com.kavibalan.tamilaccesslibrary
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import java.io.File
 import java.net.URLDecoder
 import java.util.zip.ZipFile
+import java.util.Locale
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS }
 private enum class Language { TA, EN }
@@ -44,6 +49,167 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { TamilAccessApp() }
+    }
+}
+
+
+private data class SpeechChunk(val text: String, val locale: Locale, val page: Int)
+
+private fun speechChunks(pages: List<String>, firstPage: Int = 0): List<SpeechChunk> {
+    fun localeFor(cp: Int): Locale = when (Character.UnicodeScript.of(cp)) {
+        Character.UnicodeScript.TAMIL -> Locale("ta", "IN")
+        Character.UnicodeScript.LATIN -> Locale.UK
+        Character.UnicodeScript.DEVANAGARI -> Locale("hi", "IN")
+        Character.UnicodeScript.BENGALI -> Locale("bn", "IN")
+        Character.UnicodeScript.TELUGU -> Locale("te", "IN")
+        Character.UnicodeScript.KANNADA -> Locale("kn", "IN")
+        Character.UnicodeScript.MALAYALAM -> Locale("ml", "IN")
+        Character.UnicodeScript.GUJARATI -> Locale("gu", "IN")
+        Character.UnicodeScript.GURMUKHI -> Locale("pa", "IN")
+        Character.UnicodeScript.SINHALA -> Locale("si", "LK")
+        Character.UnicodeScript.ARABIC -> Locale("ar")
+        Character.UnicodeScript.HEBREW -> Locale("he", "IL")
+        Character.UnicodeScript.CYRILLIC -> Locale("ru", "RU")
+        Character.UnicodeScript.GREEK -> Locale("el", "GR")
+        Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> Locale("ja", "JP")
+        Character.UnicodeScript.HANGUL -> Locale("ko", "KR")
+        Character.UnicodeScript.HAN -> Locale.SIMPLIFIED_CHINESE
+        Character.UnicodeScript.THAI -> Locale("th", "TH")
+        else -> Locale.UK
+    }
+    val result = mutableListOf<SpeechChunk>()
+    pages.forEachIndexed { pageIndex, page ->
+        if (pageIndex >= firstPage) {
+            var currentLocale: Locale? = null
+            val part = StringBuilder()
+            fun flush() {
+                val value = part.toString().trim()
+                if (value.isNotEmpty() && currentLocale != null) result.add(SpeechChunk(value, currentLocale!!, pageIndex))
+                part.clear()
+            }
+            var offset = 0
+            while (offset < page.length) {
+                val cp = page.codePointAt(offset)
+                val candidate = if (Character.isWhitespace(cp) || Character.getType(cp) in intArrayOf(
+                    Character.CONNECTOR_PUNCTUATION.toInt(), Character.DASH_PUNCTUATION.toInt(),
+                    Character.START_PUNCTUATION.toInt(), Character.END_PUNCTUATION.toInt(),
+                    Character.OTHER_PUNCTUATION.toInt(), Character.MATH_SYMBOL.toInt(),
+                    Character.CURRENCY_SYMBOL.toInt()
+                )) currentLocale ?: Locale.UK else localeFor(cp)
+                if (currentLocale != null && candidate != currentLocale && !Character.isWhitespace(cp) &&
+                    Character.UnicodeScript.of(cp) != Character.UnicodeScript.COMMON &&
+                    Character.UnicodeScript.of(cp) != Character.UnicodeScript.INHERITED) flush()
+                if (currentLocale == null || (!Character.isWhitespace(cp) &&
+                    Character.UnicodeScript.of(cp) != Character.UnicodeScript.COMMON &&
+                    Character.UnicodeScript.of(cp) != Character.UnicodeScript.INHERITED)) currentLocale = candidate
+                part.appendCodePoint(cp)
+                offset += Character.charCount(cp)
+            }
+            flush()
+        }
+    }
+    return result
+}
+
+private class EspeakBookReader(
+    context: android.content.Context,
+    private val onPage: (Int) -> Unit,
+    private val onState: (String) -> Unit
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var chunks: List<SpeechChunk> = emptyList()
+    private var index = 0
+    private var ready = false
+    private var paused = false
+    private var resumeOffset = 0
+    private var lastPage = 0
+
+    init {
+        tts = TextToSpeech(context.applicationContext, { status ->
+            ready = status == TextToSpeech.SUCCESS
+            if (ready) {
+                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) { handler.post { onState("speaking") } }
+                    override fun onDone(utteranceId: String?) {
+                        handler.post {
+                            if (!paused) {
+                                resumeOffset = 0
+                                index++
+                                speakCurrent()
+                            }
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) { handler.post { onState("error") } }
+                    override fun onError(utteranceId: String?, errorCode: Int) { handler.post { onState("error") } }
+                    override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                        resumeOffset = start
+                    }
+                })
+                if (chunks.isNotEmpty()) speakCurrent()
+            } else onState("error")
+        }, context.packageName)
+    }
+
+    fun play(pages: List<String>, fromPage: Int = 0) {
+        stopInternal()
+        chunks = speechChunks(pages, fromPage)
+        index = 0
+        lastPage = fromPage
+        paused = false
+        resumeOffset = 0
+        if (chunks.isEmpty()) { onState("complete"); return }
+        if (ready) speakCurrent() else onState("loading")
+    }
+
+    private fun speakCurrent() {
+        if (!ready || paused) return
+        if (index >= chunks.size) { onState("complete"); return }
+        val chunk = chunks[index]
+        onPage(chunk.page)
+        val text = if (resumeOffset in 1 until chunk.text.length) chunk.text.substring(resumeOffset) else chunk.text
+        resumeOffset = 0
+        val langResult = tts?.setLanguage(chunk.locale) ?: TextToSpeech.ERROR
+        if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
+            tts?.setLanguage(Locale.UK)
+        }
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "espeak_chunk_$index")
+    }
+
+    fun pause() {
+        if (!ready || paused) return
+        paused = true
+        tts?.stop()
+        onState("paused")
+    }
+
+    fun resume() {
+        if (!ready || !paused) return
+        paused = false
+        speakCurrent()
+    }
+
+    fun stop() {
+        stopInternal()
+        chunks = emptyList()
+        onState("stopped")
+    }
+
+    fun nextPage(pages: List<String>, page: Int) = play(pages, (page + 1).coerceAtMost(pages.lastIndex))
+    fun previousPage(pages: List<String>, page: Int) = play(pages, (page - 1).coerceAtLeast(0))
+
+    private fun stopInternal() {
+        paused = false
+        tts?.stop()
+        resumeOffset = 0
+    }
+
+    fun shutdown() {
+        stopInternal()
+        tts?.shutdown()
+        tts = null
+        ready = false
     }
 }
 
@@ -136,7 +302,14 @@ private fun TamilAccessApp() {
     var readerPages by remember { mutableStateOf(listOf<String>()) }
     var pageNumber by remember { mutableIntStateOf(0) }
     var importMessage by remember { mutableStateOf("") }
+    var speechState by remember { mutableStateOf("stopped") }
+    var speechReader by remember { mutableStateOf<EspeakBookReader?>(null) }
     val isTa = language == Language.TA
+    DisposableEffect(context) {
+        val reader = EspeakBookReader(context, { spokenPage -> pageNumber = spokenPage }, { state -> speechState = state })
+        speechReader = reader
+        onDispose { reader.shutdown(); speechReader = null }
+    }
 
     BackHandler(enabled = true) {
         when {
@@ -277,11 +450,12 @@ private fun TamilAccessApp() {
                             }
                             Spacer(Modifier.height(12.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { if (pageNumber > 0) pageNumber-- }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
-                                IconButton(onClick = { }, modifier = Modifier.semantics { contentDescription = if (isTa) "வாசிக்கவும்" else "Play" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
-                                IconButton(onClick = { }, modifier = Modifier.semantics { contentDescription = if (isTa) "இடைநிறுத்து" else "Pause" }) { Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(34.dp)) }
-                                IconButton(onClick = { if (pageNumber < readerPages.lastIndex) pageNumber++ }, enabled = pageNumber < readerPages.lastIndex, modifier = Modifier.semantics { contentDescription = if (isTa) "அடுத்த பக்கம்" else "Next page" }) { Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = { if (pageNumber > 0) { pageNumber--; if (speechState == "speaking" || speechState == "paused") speechReader?.previousPage(readerPages, pageNumber + 1) } }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = { if (speechState == "paused") speechReader?.resume() else speechReader?.play(readerPages, 0) }, modifier = Modifier.semantics { contentDescription = if (isTa) "புத்தகத்தை eSpeak மூலம் வாசிக்கவும் அல்லது தொடரவும்" else "Play or resume book using eSpeak" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
+                                IconButton(onClick = { speechReader?.pause() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை இடைநிறுத்து" else "Pause eSpeak reading" }) { Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = { if (pageNumber < readerPages.lastIndex) { pageNumber++; if (speechState == "speaking" || speechState == "paused") speechReader?.nextPage(readerPages, pageNumber - 1) } }, enabled = pageNumber < readerPages.lastIndex, modifier = Modifier.semantics { contentDescription = if (isTa) "அடுத்த பக்கம்" else "Next page" }) { Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp)) }
                             }
+                            Text(when (speechState) { "loading" -> if (isTa) "eSpeak NG தயாராகிறது…" else "eSpeak NG is starting…"; "speaking" -> if (isTa) "eSpeak வாசிக்கிறது" else "eSpeak is reading"; "paused" -> if (isTa) "இடைநிறுத்தப்பட்டது" else "Paused"; "complete" -> if (isTa) "புத்தகம் முழுவதும் வாசிக்கப்பட்டது" else "Book finished"; "error" -> if (isTa) "eSpeak தொடங்க முடியவில்லை" else "Could not start eSpeak"; else -> "" }, modifier = Modifier.padding(top = 4.dp))
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "அமைப்புகள்" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
