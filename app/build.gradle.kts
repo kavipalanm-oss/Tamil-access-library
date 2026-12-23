@@ -8,7 +8,7 @@ val espeakGeneratedData = espeakAndroid.resolve("build/generated/espeak-ng-data"
 val espeakGeneratedRes = layout.buildDirectory.dir("generated/espeak/res")
 
 android {
-    namespace = "com.kavibalan.tamilaccesslibrary"
+    namespace = "com.reecedunn.espeak"
     compileSdk = 36
     ndkVersion = "29.0.14206865"
     defaultConfig {
@@ -42,7 +42,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
 }
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
