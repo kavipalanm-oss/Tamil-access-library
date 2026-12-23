@@ -22,7 +22,7 @@ jobs:
         uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: 15859902
-          packages: '
+          packages: ""
       - name: Install native build tools
         run: sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.22.1"
       - name: Set up Gradle
