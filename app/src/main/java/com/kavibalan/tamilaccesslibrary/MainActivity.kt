@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.Html
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.BackHandler
@@ -24,11 +25,9 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -358,14 +357,10 @@ private fun extractEpub(file: File): String {
             val normalized = URLDecoder.decode(path.replace("+", "%2B"), "UTF-8")
             val entry = zip.getEntry(normalized) ?: return@mapNotNull null
             val html = zip.getInputStream(entry).bufferedReader().use { it.readText() }
-            html.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), " ")
-                .replace(Regex("(?i)<br\\s*/?>|</p>|</div>|</h[1-6]>"), "\\n")
-                .replace(Regex("<[^>]+>"), " ")
-                .replace("&nbsp;", " ").replace("&amp;", "&").replace("&lt;", "<")
-                .replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
-                .replace(Regex("[ \\t]+"), " ").trim()
+            val withoutActiveContent = html.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "")
+            Html.fromHtml(withoutActiveContent, Html.FROM_HTML_MODE_LEGACY).toString().trim()
         }
-        return chapters.joinToString("\\n\\n").ifBlank { error("EPUB text is empty or unsupported") }
+        return chapters.joinToString("\n\n").ifBlank { error("EPUB text is empty or unsupported") }
     }
 }
 
@@ -376,19 +371,19 @@ private fun loadBookText(context: android.content.Context, book: BookItem): Stri
 }
 
 private fun pagesOf(text: String): List<String> {
-    val clean = text.replace("\r", "").trim()
-    if (clean.isEmpty()) return listOf("")
+    // Pagination must not trim, normalize, omit, or rewrite any source character.
+    if (text.isEmpty()) return listOf("")
     val result = mutableListOf<String>()
     var start = 0
-    while (start < clean.length) {
-        var end = minOf(start + 1800, clean.length)
-        if (end < clean.length) {
-            val split = clean.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end)
-            if (split > start + 900) end = split
+    while (start < text.length) {
+        var end = minOf(start + 1800, text.length)
+        if (end < text.length) {
+            val split = text.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end)
+            if (split > start + 900) end = split + 1
         }
-        result.add(clean.substring(start, end).trim())
+        if (end <= start) end = minOf(start + 1800, text.length)
+        result.add(text.substring(start, end))
         start = end
-        while (start < clean.length && clean[start].isWhitespace()) start++
     }
     return result
 }
@@ -396,17 +391,19 @@ private fun pagesOf(text: String): List<String> {
 @Composable
 private fun TamilAccessApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var language by remember { mutableStateOf(Language.TA) }
+    val appPrefs = remember { context.getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE) }
+    var language by remember { mutableStateOf(if (appPrefs.getString("language", "TA") == "EN") Language.EN else Language.TA) }
     val profilePrefs = remember { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
     var userName by remember { mutableStateOf(profilePrefs.getString("user_name", "").orEmpty()) }
     var nameSaved by remember { mutableStateOf(profilePrefs.getBoolean("name_saved", false) && userName.isNotBlank()) }
     var showExitDialog by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.HOME) }
-    var dark by remember { mutableStateOf(false) }
+    var dark by remember { mutableStateOf(appPrefs.getBoolean("dark_theme", false)) }
     var books by remember { mutableStateOf(savedBooks(context)) }
-    var currentBook by remember { mutableStateOf<BookItem?>(null) }
-    var readerPages by remember { mutableStateOf(listOf<String>()) }
-    var pageNumber by remember { mutableIntStateOf(0) }
+    val readingPrefs = remember { context.getSharedPreferences("reading_progress", android.content.Context.MODE_PRIVATE) }
+    var currentBook by remember { mutableStateOf(books.firstOrNull { it.filename == readingPrefs.getString("last_book", null) }) }
+    var readerPages by remember { mutableStateOf(currentBook?.let { runCatching { pagesOf(loadBookText(context, it)) }.getOrDefault(emptyList()) } ?: emptyList()) }
+    var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
     var speechState by remember { mutableStateOf("stopped") }
     val speechPrefs = remember { context.getSharedPreferences("speech_settings", android.content.Context.MODE_PRIVATE) }
@@ -415,6 +412,14 @@ private fun TamilAccessApp() {
     var speechReader by remember { mutableStateOf<EspeakBookReader?>(null) }
     var pageTurnSound by remember { mutableStateOf<PageTurnSound?>(null) }
     val isTa = language == Language.TA
+    LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).apply() }
+    LaunchedEffect(dark) { appPrefs.edit().putBoolean("dark_theme", dark).apply() }
+    LaunchedEffect(currentBook?.filename, pageNumber) {
+        currentBook?.let { book ->
+            readingPrefs.edit().putString("last_book", book.filename)
+                .putInt("page_${book.filename}", pageNumber.coerceAtLeast(0)).apply()
+        }
+    }
     DisposableEffect(context) {
         val reader = EspeakBookReader(context, { spokenPage -> pageNumber = spokenPage }, { state -> speechState = state })
         speechReader = reader
@@ -498,7 +503,13 @@ private fun TamilAccessApp() {
                         NavigationBar {
                             NavigationBarItem(page == Page.HOME, { page = Page.HOME }, icon = { Icon(Icons.Default.Home, contentDescription = if (isTa) "முகப்பு" else "Home") }, label = { Text(if (isTa) "முகப்பு" else "Home") })
                             NavigationBarItem(page == Page.LIBRARY, { page = Page.LIBRARY }, icon = { Icon(Icons.Default.LibraryBooks, contentDescription = if (isTa) "நூலகம்" else "Library") }, label = { Text(if (isTa) "நூலகம்" else "Library") })
-                            NavigationBarItem(page == Page.READER, { if (currentBook != null) page = Page.READER else page = Page.LIBRARY }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "வாசிப்பு" else "Reader") }, label = { Text(if (isTa) "வாசிப்பு" else "Reader") })
+                            NavigationBarItem(page == Page.READER, {
+                                if (currentBook != null) {
+                                    if (readerPages.isEmpty()) readerPages = runCatching { pagesOf(loadBookText(context, currentBook!!)) }.getOrDefault(emptyList())
+                                    pageNumber = pageNumber.coerceIn(0, (readerPages.size - 1).coerceAtLeast(0))
+                                    page = Page.READER
+                                } else page = Page.LIBRARY
+                            }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "வாசிப்பு" else "Reader") }, label = { Text(if (isTa) "வாசிப்பு" else "Reader") })
                             NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "அமைப்புகள்" else "Settings") }, label = { Text(if (isTa) "அமைப்புகள்" else "Settings") })
                         }
                     },
@@ -536,7 +547,8 @@ private fun TamilAccessApp() {
                                             try {
                                                 readerPages = pagesOf(loadBookText(context, book))
                                                 currentBook = book
-                                                pageNumber = 0
+                                                pageNumber = readingPrefs.getInt("page_${book.filename}", 0).coerceIn(0, (readerPages.size - 1).coerceAtLeast(0))
+                                                readingPrefs.edit().putString("last_book", book.filename).apply()
                                                 page = Page.READER
                                             } catch (e: Exception) {
                                                 importMessage = e.message ?: if (isTa) "புத்தகத்தைத் திறக்க முடியவில்லை." else "Could not open book."
@@ -572,9 +584,13 @@ private fun TamilAccessApp() {
                                         speechReader?.navigateToPage(readerPages, nextPage, isTa, continueReading)
                                     }
                                 }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
-                                IconButton(onClick = { if (speechState == "paused") speechReader?.resume() else speechReader?.play(readerPages, pageNumber) }, modifier = Modifier.semantics { contentDescription = if (isTa) "புத்தகத்தை eSpeak மூலம் வாசிக்கவும் அல்லது தொடரவும்" else "Play or resume book using eSpeak" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
-                                IconButton(onClick = { speechReader?.pause() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை இடைநிறுத்து" else "Pause eSpeak reading" }) { Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(34.dp)) }
-                                IconButton(onClick = { speechReader?.stop() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை நிறுத்து" else "Stop eSpeak reading" }) { Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(30.dp)) }
+                                IconButton(
+                                    onClick = {
+                                        if (speechState == "speaking" || speechState == "loading" || speechState == "paused") speechReader?.stop()
+                                        else speechReader?.play(readerPages, pageNumber)
+                                    },
+                                    modifier = Modifier.semantics { contentDescription = if (isTa) "வாசிப்பை தொடங்கு அல்லது நிறுத்து" else "Play or stop reading" }
+                                ) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
                                 IconButton(onClick = {
                                     if (pageNumber < readerPages.lastIndex) {
                                         val nextPage = pageNumber + 1
@@ -589,7 +605,7 @@ private fun TamilAccessApp() {
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "அமைப்புகள்" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it }) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it; appPrefs.edit().putBoolean("dark_theme", it).apply() }) }
                             Spacer(Modifier.height(18.dp))
                             Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
                             Slider(
