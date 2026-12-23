@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -67,7 +69,7 @@ tasks.register("writeEspeakVoiceDataVersion") {
     dependsOn("packageEspeakVoiceData")
     doLast {
         val archive = espeakGeneratedRes.get().file("raw/espeakdata.zip").asFile
-        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+        val digest = MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
             .joinToString("") { "%02x".format(it) }
         val versionFile = espeakGeneratedRes.get().file("raw/espeakdata_version").asFile
         versionFile.parentFile.mkdirs()
