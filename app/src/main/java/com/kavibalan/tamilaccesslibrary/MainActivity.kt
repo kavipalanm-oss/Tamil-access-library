@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -453,6 +454,7 @@ private fun TamilAccessApp() {
                                 IconButton(onClick = { if (pageNumber > 0) { pageNumber--; if (speechState == "speaking" || speechState == "paused") speechReader?.previousPage(readerPages, pageNumber + 1) } }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
                                 IconButton(onClick = { if (speechState == "paused") speechReader?.resume() else speechReader?.play(readerPages, 0) }, modifier = Modifier.semantics { contentDescription = if (isTa) "புத்தகத்தை eSpeak மூலம் வாசிக்கவும் அல்லது தொடரவும்" else "Play or resume book using eSpeak" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
                                 IconButton(onClick = { speechReader?.pause() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை இடைநிறுத்து" else "Pause eSpeak reading" }) { Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = { speechReader?.stop() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை நிறுத்து" else "Stop eSpeak reading" }) { Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(30.dp)) }
                                 IconButton(onClick = { if (pageNumber < readerPages.lastIndex) { pageNumber++; if (speechState == "speaking" || speechState == "paused") speechReader?.nextPage(readerPages, pageNumber - 1) } }, enabled = pageNumber < readerPages.lastIndex, modifier = Modifier.semantics { contentDescription = if (isTa) "அடுத்த பக்கம்" else "Next page" }) { Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp)) }
                             }
                             Text(when (speechState) { "loading" -> if (isTa) "eSpeak NG தயாராகிறது…" else "eSpeak NG is starting…"; "speaking" -> if (isTa) "eSpeak வாசிக்கிறது" else "eSpeak is reading"; "paused" -> if (isTa) "இடைநிறுத்தப்பட்டது" else "Paused"; "complete" -> if (isTa) "புத்தகம் முழுவதும் வாசிக்கப்பட்டது" else "Book finished"; "error" -> if (isTa) "eSpeak தொடங்க முடியவில்லை" else "Could not start eSpeak"; else -> "" }, modifier = Modifier.padding(top = 4.dp))
