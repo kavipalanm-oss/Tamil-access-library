@@ -74,4 +74,15 @@ tasks.register("writeEspeakVoiceDataVersion") {
         versionFile.writeText(digest)
     }
 }
-tasks.named("preBuild") { dependsOn("writeEspeakVoiceDataVersion") }
+
+tasks.named("assembleDebug") { dependsOn("writeEspeakVoiceDataVersion") }
+listOf(
+    "mapDebugSourceSetPaths",
+    "generateDebugResources",
+    "processDebugNavigationResources",
+    "mergeDebugResources",
+    "packageDebugResources"
+).forEach { taskName ->
+    tasks.named(taskName) { dependsOn("writeEspeakVoiceDataVersion", "packageEspeakVoiceData") }
+}
+
