@@ -167,13 +167,15 @@ internal object PdfOcrEngine {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             colorFilter = android.graphics.ColorMatrixColorFilter(
                 android.graphics.ColorMatrix().apply {
-                    setSaturation(0f)
                     val contrast = 1.35f
                     val translate = 128f * (1f - contrast)
+                    val red = 0.213f * contrast
+                    val green = 0.715f * contrast
+                    val blue = 0.072f * contrast
                     set(floatArrayOf(
-                        contrast, 0f, 0f, 0f, translate,
-                        0f, contrast, 0f, 0f, translate,
-                        0f, 0f, contrast, 0f, translate,
+                        red, green, blue, 0f, translate,
+                        red, green, blue, 0f, translate,
+                        red, green, blue, 0f, translate,
                         0f, 0f, 0f, 1f, 0f
                     ))
                 }
