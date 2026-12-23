@@ -523,8 +523,9 @@ private fun TamilAccessApp() {
     }
     val currentDensity = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.runtime.CompositionLocalProvider(
-        androidx.compose.ui.platform.LocalDensity provides currentDensity.copy(
-            fontScale = currentDensity.fontScale * if (largeText) 1.25f else 1f
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+            currentDensity.density,
+            currentDensity.fontScale * if (largeText) 1.25f else 1f
         )
     ) {
     MaterialTheme(colorScheme = appColorScheme) {
@@ -594,12 +595,13 @@ private fun TamilAccessApp() {
                             Text((if (isTa) "வணக்கம், " else "Hello, ") + userName, fontSize = 20.sp)
                             Spacer(Modifier.height(22.dp))
                             Text(if (isTa) "உங்கள் புத்தகங்களை நூலகத்தில் சேர்த்து வாசிக்கலாம்." else "Add your books to the library and read them.", fontSize = 18.sp)
-                            Button(onClick = { page = Page.LIBRARY }, modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) { Text(if (isTa) "என் நூலகம்" else "My Library") }
                         }
                         Page.LIBRARY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "என் நூலகம்" else "My Library", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Text(if (isTa) "கீழே உள்ள கூட்டல் பொத்தானைத் தட்டினால், சேமிப்பிடத்திலிருந்து TXT அல்லது EPUB கோப்பைத் தேர்ந்தெடுக்கலாம்." else "Tap the Add button below to choose a TXT or EPUB file from device storage.", modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
-                            Text(if (isTa) "TXT அல்லது EPUB — இரண்டையும் ஒரே கூட்டல் பொத்தானில் இறக்குமதி செய்யலாம்." else "One Add button imports either TXT or EPUB.", fontSize = 14.sp)
+                            if (books.isEmpty()) {
+                                Text(if (isTa) "கீழே உள்ள கூட்டல் பொத்தானைத் தட்டினால், சேமிப்பிடத்திலிருந்து TXT அல்லது EPUB கோப்பைத் தேர்ந்தெடுக்கலாம்." else "Tap the Add button below to choose a TXT or EPUB file from device storage.", modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+                                Text(if (isTa) "TXT அல்லது EPUB — இரண்டையும் ஒரே கூட்டல் பொத்தானில் இறக்குமதி செய்யலாம்." else "One Add button imports either TXT or EPUB.", fontSize = 14.sp)
+                            }
                             if (importingPdf) Text(if (isTa) "PDF வாசிக்கத் தயாராகிறது. தயவுசெய்து காத்திருக்கவும்." else "Preparing PDF for reading. Please wait.", color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
                             if (importMessage.isNotBlank()) Text(importMessage, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 8.dp))
                             if (books.isEmpty()) {
