@@ -358,7 +358,7 @@ private fun extractEpub(file: File): String {
             val entry = zip.getEntry(normalized) ?: return@mapNotNull null
             val html = zip.getInputStream(entry).bufferedReader().use { it.readText() }
             val withoutActiveContent = html.replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "")
-            Html.fromHtml(withoutActiveContent, Html.FROM_HTML_MODE_LEGACY).toString().trim()
+            Html.fromHtml(withoutActiveContent).toString().trim()
         }
         return chapters.joinToString("\n\n").ifBlank { error("EPUB text is empty or unsupported") }
     }
@@ -403,7 +403,7 @@ private fun TamilAccessApp() {
     val readingPrefs = remember { context.getSharedPreferences("reading_progress", android.content.Context.MODE_PRIVATE) }
     var currentBook by remember { mutableStateOf(books.firstOrNull { it.filename == readingPrefs.getString("last_book", null) }) }
     var readerPages by remember { mutableStateOf(currentBook?.let { runCatching { pagesOf(loadBookText(context, it)) }.getOrDefault(emptyList()) } ?: emptyList()) }
-    var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0) } ?: 0) }
+    var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0).coerceAtLeast(0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
     var speechState by remember { mutableStateOf("stopped") }
     val speechPrefs = remember { context.getSharedPreferences("speech_settings", android.content.Context.MODE_PRIVATE) }
@@ -556,7 +556,6 @@ private fun TamilAccessApp() {
                                         }) {
                                             Column(Modifier.padding(16.dp)) {
                                                 Text(book.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                                                Text(if (book.filename.endsWith(".epub", true)) "EPUB" else "TXT", fontSize = 13.sp)
                                                 Text(if (isTa) "வாசிக்க இருமுறை தட்டவும்" else "Double tap to read", fontSize = 14.sp)
                                             }
                                         }
