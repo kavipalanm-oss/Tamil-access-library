@@ -77,14 +77,19 @@ tasks.register("writeEspeakVoiceDataVersion") {
     }
 }
 
-tasks.named("assembleDebug") { dependsOn("writeEspeakVoiceDataVersion") }
-listOf(
+val espeakResourceTasks = setOf(
     "mapDebugSourceSetPaths",
     "generateDebugResources",
     "processDebugNavigationResources",
     "mergeDebugResources",
     "packageDebugResources"
-).forEach { taskName ->
-    tasks.named(taskName) { dependsOn("writeEspeakVoiceDataVersion", "packageEspeakVoiceData") }
+)
+tasks.configureEach {
+    when {
+        name == "assembleDebug" ->
+            dependsOn("writeEspeakVoiceDataVersion")
+        name in espeakResourceTasks ->
+            dependsOn("writeEspeakVoiceDataVersion", "packageEspeakVoiceData")
+    }
 }
 
