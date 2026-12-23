@@ -1,6 +1,9 @@
 package com.kavibalan.tamilaccesslibrary
 
 import android.os.Bundle
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
@@ -41,10 +44,57 @@ import java.io.File
 import java.net.URLDecoder
 import java.util.zip.ZipFile
 import java.util.Locale
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.exp
+import kotlin.math.sin
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS }
 private enum class Language { TA, EN }
 private data class BookItem(val title: String, val filename: String)
+
+private class PageTurnSound {
+    private val sampleRate = 22050
+    private val samples: ShortArray = ShortArray(sampleRate * 16 / 100).also { buffer ->
+        val random = Random(23L)
+        for (i in buffer.indices) {
+            val t = i.toDouble() / sampleRate
+            val envelope = exp(-t * 18.0) * (0.55 + 0.45 * sin(PI * (t / 0.16)).coerceAtLeast(0.0))
+            val noise = (random.nextDouble() * 2.0 - 1.0) * 0.20
+            val softClick = sin(2.0 * PI * (520.0 - 2100.0 * t) * t) * 0.10
+            buffer[i] = ((noise + softClick) * envelope * Short.MAX_VALUE * 0.72)
+                .toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+    private val track = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build())
+        .setAudioFormat(AudioFormat.Builder()
+            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(sampleRate)
+            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+            .build())
+        .setBufferSizeInBytes(samples.size * 2)
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .build()
+
+    init {
+        track.write(samples, 0, samples.size)
+        track.setVolume(0.35f)
+    }
+
+    fun play() {
+        if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.stop()
+        track.reloadStaticData()
+        track.play()
+    }
+
+    fun release() {
+        track.release()
+    }
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -125,6 +175,11 @@ private class EspeakBookReader(
     private var paused = false
     private var resumeOffset = 0
     private var lastPage = 0
+    private var speechRateValue = 300
+    private var pitchValue = 50
+    private var pendingAnnouncement: String? = null
+    private var announcementLocale: Locale = Locale("ta", "IN")
+    private var continueAfterAnnouncement = false
 
     init {
         tts = TextToSpeech(context.applicationContext, { status ->
@@ -134,7 +189,14 @@ private class EspeakBookReader(
                     override fun onStart(utteranceId: String?) { handler.post { onState("speaking") } }
                     override fun onDone(utteranceId: String?) {
                         handler.post {
-                            if (!paused) {
+                            if (utteranceId == "page_announcement") {
+                                if (continueAfterAnnouncement) {
+                                    continueAfterAnnouncement = false
+                                    speakCurrent()
+                                } else {
+                                    onState("stopped")
+                                }
+                            } else if (!paused) {
                                 resumeOffset = 0
                                 index++
                                 speakCurrent()
@@ -148,9 +210,49 @@ private class EspeakBookReader(
                         resumeOffset = start
                     }
                 })
-                if (chunks.isNotEmpty()) speakCurrent()
+                if (pendingAnnouncement != null) speakPendingAnnouncement() else if (chunks.isNotEmpty()) speakCurrent()
             } else onState("error")
-        }, context.packageName)
+        }, "com.reecedunn.espeak")
+    }
+
+    fun setRatePitch(rate: Int, pitch: Int) {
+        speechRateValue = rate.coerceIn(0, 600)
+        pitchValue = pitch.coerceIn(0, 100)
+        applyVoiceSettings()
+    }
+
+    private fun applyVoiceSettings() {
+        // Map the full UI range to eSpeak NG's supported 80–450 words/minute.
+        // A non-zero minimum avoids Android TTS treating 0 as an invalid/stopped rate.
+        val wordsPerMinute = 80f + (speechRateValue.coerceIn(0, 600) / 600f) * 370f
+        tts?.setSpeechRate(wordsPerMinute / 175f)
+        // Android requires a positive multiplier; zero maps to the lowest audible pitch.
+        tts?.setPitch((pitchValue.coerceIn(0, 100) + 1) / 50f)
+    }
+
+    fun navigateToPage(pages: List<String>, page: Int, isTamil: Boolean, continueReading: Boolean) {
+        stopInternal()
+        val safePage = page.coerceIn(0, pages.lastIndex.coerceAtLeast(0))
+        chunks = if (continueReading) speechChunks(pages, safePage) else emptyList()
+        index = 0
+        paused = false
+        resumeOffset = 0
+        announcementLocale = if (isTamil) Locale("ta", "IN") else Locale.UK
+        pendingAnnouncement = if (isTamil) {
+            "பக்கம் ${safePage + 1}. மொத்தப் பக்கங்கள் ${pages.size}."
+        } else {
+            "Page ${safePage + 1}. Total pages ${pages.size}."
+        }
+        continueAfterAnnouncement = continueReading && chunks.isNotEmpty()
+        if (ready) speakPendingAnnouncement() else onState("loading")
+    }
+
+    private fun speakPendingAnnouncement() {
+        val message = pendingAnnouncement ?: return
+        pendingAnnouncement = null
+        tts?.setLanguage(announcementLocale)
+        applyVoiceSettings()
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "page_announcement")
     }
 
     fun play(pages: List<String>, fromPage: Int = 0) {
@@ -172,6 +274,7 @@ private class EspeakBookReader(
         val text = if (resumeOffset in 1 until chunk.text.length) chunk.text.substring(resumeOffset) else chunk.text
         resumeOffset = 0
         val langResult = tts?.setLanguage(chunk.locale) ?: TextToSpeech.ERROR
+        applyVoiceSettings()
         if (langResult == TextToSpeech.LANG_MISSING_DATA || langResult == TextToSpeech.LANG_NOT_SUPPORTED) {
             tts?.setLanguage(Locale.UK)
         }
@@ -304,12 +407,19 @@ private fun TamilAccessApp() {
     var pageNumber by remember { mutableIntStateOf(0) }
     var importMessage by remember { mutableStateOf("") }
     var speechState by remember { mutableStateOf("stopped") }
+    val speechPrefs = remember { context.getSharedPreferences("speech_settings", android.content.Context.MODE_PRIVATE) }
+    var speechRate by remember { mutableFloatStateOf(speechPrefs.getInt("speech_rate", 300).toFloat()) }
+    var speechPitch by remember { mutableFloatStateOf(speechPrefs.getInt("speech_pitch", 50).toFloat()) }
     var speechReader by remember { mutableStateOf<EspeakBookReader?>(null) }
+    var pageTurnSound by remember { mutableStateOf<PageTurnSound?>(null) }
     val isTa = language == Language.TA
     DisposableEffect(context) {
         val reader = EspeakBookReader(context, { spokenPage -> pageNumber = spokenPage }, { state -> speechState = state })
         speechReader = reader
-        onDispose { reader.shutdown(); speechReader = null }
+        reader.setRatePitch(speechRate.toInt(), speechPitch.toInt())
+        val pageSound = PageTurnSound()
+        pageTurnSound = pageSound
+        onDispose { reader.shutdown(); speechReader = null; pageSound.release(); pageTurnSound = null }
     }
 
     BackHandler(enabled = true) {
@@ -451,17 +561,55 @@ private fun TamilAccessApp() {
                             }
                             Spacer(Modifier.height(12.dp))
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(onClick = { if (pageNumber > 0) { pageNumber--; if (speechState == "speaking" || speechState == "paused") speechReader?.previousPage(readerPages, pageNumber + 1) } }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
-                                IconButton(onClick = { if (speechState == "paused") speechReader?.resume() else speechReader?.play(readerPages, 0) }, modifier = Modifier.semantics { contentDescription = if (isTa) "புத்தகத்தை eSpeak மூலம் வாசிக்கவும் அல்லது தொடரவும்" else "Play or resume book using eSpeak" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
+                                IconButton(onClick = {
+                                    if (pageNumber > 0) {
+                                        val nextPage = pageNumber - 1
+                                        val continueReading = speechState == "speaking" || speechState == "paused"
+                                        pageNumber = nextPage
+                                        pageTurnSound?.play()
+                                        speechReader?.navigateToPage(readerPages, nextPage, isTa, continueReading)
+                                    }
+                                }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = { if (speechState == "paused") speechReader?.resume() else speechReader?.play(readerPages, pageNumber) }, modifier = Modifier.semantics { contentDescription = if (isTa) "புத்தகத்தை eSpeak மூலம் வாசிக்கவும் அல்லது தொடரவும்" else "Play or resume book using eSpeak" }) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
                                 IconButton(onClick = { speechReader?.pause() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை இடைநிறுத்து" else "Pause eSpeak reading" }) { Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(34.dp)) }
                                 IconButton(onClick = { speechReader?.stop() }, modifier = Modifier.semantics { contentDescription = if (isTa) "eSpeak வாசிப்பை நிறுத்து" else "Stop eSpeak reading" }) { Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(30.dp)) }
-                                IconButton(onClick = { if (pageNumber < readerPages.lastIndex) { pageNumber++; if (speechState == "speaking" || speechState == "paused") speechReader?.nextPage(readerPages, pageNumber - 1) } }, enabled = pageNumber < readerPages.lastIndex, modifier = Modifier.semantics { contentDescription = if (isTa) "அடுத்த பக்கம்" else "Next page" }) { Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp)) }
+                                IconButton(onClick = {
+                                    if (pageNumber < readerPages.lastIndex) {
+                                        val nextPage = pageNumber + 1
+                                        val continueReading = speechState == "speaking" || speechState == "paused"
+                                        pageNumber = nextPage
+                                        pageTurnSound?.play()
+                                        speechReader?.navigateToPage(readerPages, nextPage, isTa, continueReading)
+                                    }
+                                }, enabled = pageNumber < readerPages.lastIndex, modifier = Modifier.semantics { contentDescription = if (isTa) "அடுத்த பக்கம்" else "Next page" }) { Icon(Icons.Default.SkipNext, contentDescription = null, modifier = Modifier.size(34.dp)) }
                             }
                             Text(when (speechState) { "loading" -> if (isTa) "eSpeak NG தயாராகிறது…" else "eSpeak NG is starting…"; "speaking" -> if (isTa) "eSpeak வாசிக்கிறது" else "eSpeak is reading"; "paused" -> if (isTa) "இடைநிறுத்தப்பட்டது" else "Paused"; "complete" -> if (isTa) "புத்தகம் முழுவதும் வாசிக்கப்பட்டது" else "Book finished"; "error" -> if (isTa) "eSpeak தொடங்க முடியவில்லை" else "Could not start eSpeak"; else -> "" }, modifier = Modifier.padding(top = 4.dp))
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "அமைப்புகள்" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
                             Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it }) }
+                            Spacer(Modifier.height(18.dp))
+                            Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = speechRate,
+                                onValueChange = {
+                                    speechRate = it
+                                    speechPrefs.edit().putInt("speech_rate", it.toInt()).apply()
+                                    speechReader?.setRatePitch(it.toInt(), speechPitch.toInt())
+                                },
+                                valueRange = 0f..600f
+                            )
+                            Text(if (isTa) "குரல் உயரம்: ${speechPitch.toInt()}" else "Voice pitch: ${speechPitch.toInt()}", fontWeight = FontWeight.SemiBold)
+                            Slider(
+                                value = speechPitch,
+                                onValueChange = {
+                                    speechPitch = it
+                                    speechPrefs.edit().putInt("speech_pitch", it.toInt()).apply()
+                                    speechReader?.setRatePitch(speechRate.toInt(), it.toInt())
+                                },
+                                valueRange = 0f..100f
+                            )
+                            Text(if (isTa) "இயல்புநிலை குரல்: eSpeak NG ஆண் குரல்" else "Default voice: eSpeak NG male voice", fontSize = 14.sp)
                             TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "மொழி: தமிழ் (மாற்ற தட்டவும்)" else "Language: English (tap to change)") }
                         }
                     }
