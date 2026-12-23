@@ -180,13 +180,13 @@ private fun TamilAccessApp() {
                     title = { Text(if (isTa) "வெளியேற விரும்புகிறீர்களா?" else "Do you want to exit?") },
                     text = { Text(if (isTa) "Tamil Access Library-ஐ எப்படிச் செயல்படுத்த வேண்டும்?" else "What would you like to do with Tamil Access Library?") },
                     confirmButton = {
-                        TextButton(onClick = { showExitDialog = false; finishAndRemoveTask() }) {
+                        TextButton(onClick = { showExitDialog = false; (context as? ComponentActivity)?.finishAndRemoveTask() }) {
                             Text(if (isTa) "முழுமையாக மூடவும்" else "Close completely")
                         }
                     },
                     dismissButton = {
                         Column {
-                            TextButton(onClick = { showExitDialog = false; moveTaskToBack(true) }) {
+                            TextButton(onClick = { showExitDialog = false; (context as? ComponentActivity)?.moveTaskToBack(true) }) {
                                 Text(if (isTa) "பின்னணியில் இயக்கவும்" else "Run in background")
                             }
                             TextButton(onClick = { showExitDialog = false }) {
