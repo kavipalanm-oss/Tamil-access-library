@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
+import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.text.Html
@@ -442,7 +443,14 @@ private fun TamilAccessApp() {
         if (uri != null) {
             try {
                 val mime = context.contentResolver.getType(uri).orEmpty()
-                val original = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "புதிய புத்தகம்"
+                // Use the document provider's real display name, not the opaque URI path.
+                val original = context.contentResolver.query(
+                    uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                }?.takeIf { it.isNotBlank() }
+                    ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
+                    ?: if (isTa) "புதிய புத்தகம்" else "New book"
                 val extension = when {
                     mime.contains("epub", true) || original.endsWith(".epub", true) -> ".epub"
                     mime.startsWith("text/") || original.endsWith(".txt", true) -> ".txt"
@@ -452,7 +460,8 @@ private fun TamilAccessApp() {
                 val destination = File(context.filesDir, safeName)
                 context.contentResolver.openInputStream(uri)?.use { input -> destination.outputStream().use { output -> input.copyTo(output) } }
                     ?: error("Could not open selected file")
-                val title = original.substringBeforeLast('.').ifBlank { if (isTa) "புதிய புத்தகம்" else "New book" }
+                // Keep the exact filename (including extension) shown by the file manager in the library.
+                val title = original
                 val item = BookItem(title, safeName)
                 saveBook(context, item)
                 books = books + item
