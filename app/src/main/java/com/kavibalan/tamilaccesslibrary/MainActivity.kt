@@ -3,6 +3,7 @@ package com.kavibalan.tamilaccesslibrary
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -124,8 +125,10 @@ private fun pagesOf(text: String): List<String> {
 private fun TamilAccessApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     var language by remember { mutableStateOf(Language.TA) }
-    var userName by remember { mutableStateOf("") }
-    var nameSaved by remember { mutableStateOf(false) }
+    val profilePrefs = remember { context.getSharedPreferences("profile", android.content.Context.MODE_PRIVATE) }
+    var userName by remember { mutableStateOf(profilePrefs.getString("user_name", "").orEmpty()) }
+    var nameSaved by remember { mutableStateOf(profilePrefs.getBoolean("name_saved", false) && userName.isNotBlank()) }
+    var showExitDialog by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.HOME) }
     var dark by remember { mutableStateOf(false) }
     var books by remember { mutableStateOf(savedBooks(context)) }
@@ -134,6 +137,15 @@ private fun TamilAccessApp() {
     var pageNumber by remember { mutableIntStateOf(0) }
     var importMessage by remember { mutableStateOf("") }
     val isTa = language == Language.TA
+
+    BackHandler(enabled = true) {
+        when {
+            showExitDialog -> showExitDialog = false
+            !nameSaved -> showExitDialog = true
+            page != Page.HOME -> page = Page.HOME
+            else -> showExitDialog = true
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -162,6 +174,28 @@ private fun TamilAccessApp() {
 
     MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
         Surface(Modifier.fillMaxSize()) {
+            if (showExitDialog) {
+                AlertDialog(
+                    onDismissRequest = { showExitDialog = false },
+                    title = { Text(if (isTa) "வெளியேற விரும்புகிறீர்களா?" else "Do you want to exit?") },
+                    text = { Text(if (isTa) "Tamil Access Library-ஐ எப்படிச் செயல்படுத்த வேண்டும்?" else "What would you like to do with Tamil Access Library?") },
+                    confirmButton = {
+                        TextButton(onClick = { showExitDialog = false; finishAndRemoveTask() }) {
+                            Text(if (isTa) "முழுமையாக மூடவும்" else "Close completely")
+                        }
+                    },
+                    dismissButton = {
+                        Column {
+                            TextButton(onClick = { showExitDialog = false; moveTaskToBack(true) }) {
+                                Text(if (isTa) "பின்னணியில் இயக்கவும்" else "Run in background")
+                            }
+                            TextButton(onClick = { showExitDialog = false }) {
+                                Text(if (isTa) "இல்லை" else "Cancel")
+                            }
+                        }
+                    }
+                )
+            }
             if (!nameSaved) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
                     Text("Tamil Access Library", fontSize = 27.sp, fontWeight = FontWeight.Bold)
@@ -169,7 +203,7 @@ private fun TamilAccessApp() {
                     Text(if (isTa) "உங்கள் பெயர்" else "Your name", fontSize = 20.sp)
                     OutlinedTextField(userName, { userName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { nameSaved = true }, enabled = userName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தொடர்க" else "Continue") }
+                    Button(onClick = { profilePrefs.edit().putString("user_name", userName.trim()).putBoolean("name_saved", true).apply(); userName = userName.trim(); nameSaved = true }, enabled = userName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தொடர்க" else "Continue") }
                     TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "English" else "தமிழ்") }
                 }
             } else {
