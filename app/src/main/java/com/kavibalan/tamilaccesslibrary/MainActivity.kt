@@ -331,7 +331,7 @@ private fun savedBooks(context: android.content.Context): List<BookItem> {
 private fun saveBook(context: android.content.Context, book: BookItem) {
     val prefs = context.getSharedPreferences("library", android.content.Context.MODE_PRIVATE)
     val count = prefs.getInt("count", 0)
-    prefs.edit().putString("title_$count", book.title).putString("file_$count", book.filename).putInt("count", count + 1).apply()
+    prefs.edit().putString("title_$count", book.title).putString("file_$count", book.filename).putInt("count", count + 1).commit()
 }
 
 private fun extractEpub(file: File): String {
@@ -412,12 +412,12 @@ private fun TamilAccessApp() {
     var speechReader by remember { mutableStateOf<EspeakBookReader?>(null) }
     var pageTurnSound by remember { mutableStateOf<PageTurnSound?>(null) }
     val isTa = language == Language.TA
-    LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).apply() }
-    LaunchedEffect(dark) { appPrefs.edit().putBoolean("dark_theme", dark).apply() }
+    LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).commit() }
+    LaunchedEffect(dark) { appPrefs.edit().putBoolean("dark_theme", dark).commit() }
     LaunchedEffect(currentBook?.filename, pageNumber) {
         currentBook?.let { book ->
             readingPrefs.edit().putString("last_book", book.filename)
-                .putInt("page_${book.filename}", pageNumber.coerceAtLeast(0)).apply()
+                .putInt("page_${book.filename}", pageNumber.coerceAtLeast(0)).commit()
         }
     }
     DisposableEffect(context) {
@@ -494,7 +494,7 @@ private fun TamilAccessApp() {
                     Text(if (isTa) "உங்கள் பெயர்" else "Your name", fontSize = 20.sp)
                     OutlinedTextField(userName, { userName = it }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Spacer(Modifier.height(16.dp))
-                    Button(onClick = { profilePrefs.edit().putString("user_name", userName.trim()).putBoolean("name_saved", true).apply(); userName = userName.trim(); nameSaved = true }, enabled = userName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தொடர்க" else "Continue") }
+                    Button(onClick = { profilePrefs.edit().putString("user_name", userName.trim()).putBoolean("name_saved", true).commit(); userName = userName.trim(); nameSaved = true }, enabled = userName.isNotBlank(), modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தொடர்க" else "Continue") }
                     TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "English" else "தமிழ்") }
                 }
             } else {
@@ -548,7 +548,7 @@ private fun TamilAccessApp() {
                                                 readerPages = pagesOf(loadBookText(context, book))
                                                 currentBook = book
                                                 pageNumber = readingPrefs.getInt("page_${book.filename}", 0).coerceIn(0, (readerPages.size - 1).coerceAtLeast(0))
-                                                readingPrefs.edit().putString("last_book", book.filename).apply()
+                                                readingPrefs.edit().putString("last_book", book.filename).commit()
                                                 page = Page.READER
                                             } catch (e: Exception) {
                                                 importMessage = e.message ?: if (isTa) "புத்தகத்தைத் திறக்க முடியவில்லை." else "Could not open book."
@@ -604,14 +604,14 @@ private fun TamilAccessApp() {
                         }
                         Page.SETTINGS -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "அமைப்புகள்" else "Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it; appPrefs.edit().putBoolean("dark_theme", it).apply() }) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Text(if (isTa) "இருண்ட தீம்" else "Dark theme", modifier = Modifier.weight(1f)); Switch(dark, { dark = it; appPrefs.edit().putBoolean("dark_theme", it).commit() }) }
                             Spacer(Modifier.height(18.dp))
                             Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
                             Slider(
                                 value = speechRate,
                                 onValueChange = {
                                     speechRate = it
-                                    speechPrefs.edit().putInt("speech_rate", it.toInt()).apply()
+                                    speechPrefs.edit().putInt("speech_rate", it.toInt()).commit()
                                     speechReader?.setRatePitch(it.toInt(), speechPitch.toInt())
                                 },
                                 valueRange = 0f..600f
@@ -621,7 +621,7 @@ private fun TamilAccessApp() {
                                 value = speechPitch,
                                 onValueChange = {
                                     speechPitch = it
-                                    speechPrefs.edit().putInt("speech_pitch", it.toInt()).apply()
+                                    speechPrefs.edit().putInt("speech_pitch", it.toInt()).commit()
                                     speechReader?.setRatePitch(speechRate.toInt(), it.toInt())
                                 },
                                 valueRange = 0f..100f
