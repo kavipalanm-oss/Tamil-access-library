@@ -212,7 +212,7 @@ private class EspeakBookReader(
                 })
                 if (pendingAnnouncement != null) speakPendingAnnouncement() else if (chunks.isNotEmpty()) speakCurrent()
             } else onState("error")
-        }, "com.reecedunn.espeak")
+        }, context.packageName)
     }
 
     fun setRatePitch(rate: Int, pitch: Int) {
@@ -307,6 +307,8 @@ private class EspeakBookReader(
         paused = false
         tts?.stop()
         resumeOffset = 0
+        pendingAnnouncement = null
+        continueAfterAnnouncement = false
     }
 
     fun shutdown() {
