@@ -3,23 +3,45 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val espeakAndroid = rootProject.file("third_party/espeak-ng/android")
+val espeakGeneratedData = espeakAndroid.resolve("build/generated/espeak-ng-data")
+val espeakGeneratedRes = layout.buildDirectory.dir("generated/espeak/res")
+
 android {
     namespace = "com.kavibalan.tamilaccesslibrary"
-    compileSdk = 35
+    compileSdk = 36
+    ndkVersion = "29.0.14206865"
     defaultConfig {
         applicationId = "com.kavibalan.tamilaccesslibrary"
         minSdk = 23
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DUSE_ASYNC:BOOL=OFF", "-DUSE_MBROLA:BOOL=OFF", "-DUSE_LIBSONIC:BOOL=ON")
+                targets += listOf("ttsespeak", "espeak-data")
+            }
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = file("../third_party/espeak-ng/android/jni/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+    sourceSets {
+        getByName("main") {
+            java.srcDir("../third_party/espeak-ng/android/src")
+            res.srcDir("../third_party/espeak-ng/android/res")
+            res.srcDir(espeakGeneratedRes)
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
 }
 dependencies {
@@ -32,3 +54,24 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
+
+tasks.register<Zip>("packageEspeakVoiceData") {
+    dependsOn("externalNativeBuildDebug")
+    from(espeakGeneratedData) { into("espeak-ng-data") }
+    archiveFileName.set("espeakdata.zip")
+    destinationDirectory.set(espeakGeneratedRes.map { it.dir("raw") })
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+}
+tasks.register("writeEspeakVoiceDataVersion") {
+    dependsOn("packageEspeakVoiceData")
+    doLast {
+        val archive = espeakGeneratedRes.get().file("raw/espeakdata.zip").asFile
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(archive.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        val versionFile = espeakGeneratedRes.get().file("raw/espeakdata_version").asFile
+        versionFile.parentFile.mkdirs()
+        versionFile.writeText(digest)
+    }
+}
+tasks.named("preBuild") { dependsOn("writeEspeakVoiceDataVersion") }
