@@ -112,6 +112,20 @@ internal object PdfOcrEngine {
         return result
     }
 
+    fun downloadLanguageData(context: Context, onProgress: (String) -> Unit = {}) {
+        onProgress("தமிழ் OCR மொழித் தரவைப் பதிவிறக்குகிறது…")
+        ensureModel(context, "tam")
+        onProgress("ஆங்கில OCR மொழித் தரவைப் பதிவிறக்குகிறது…")
+        ensureModel(context, "eng")
+    }
+
+    fun isLanguageDataInstalled(context: Context): Boolean {
+        val folder = File(context.filesDir, "$DATA_DIR/tessdata")
+        return listOf("tam", "eng").all { language ->
+            File(folder, "$language.traineddata").let { it.isFile && it.length() > 100_000L }
+        }
+    }
+
     private fun isUsableText(text: String): Boolean {
         val letters = text.count { it.isLetter() }
         return letters >= 12
