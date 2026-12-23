@@ -52,7 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE }
+private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY }
 private enum class Language { TA, EN }
 private data class BookItem(val title: String, val filename: String)
 
@@ -412,6 +412,9 @@ private fun TamilAccessApp() {
     var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0).coerceAtLeast(0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
     var importingPdf by remember { mutableStateOf(false) }
+    var ocrDownloading by remember { mutableStateOf(false) }
+    var ocrDownloadMessage by remember { mutableStateOf("") }
+    var externalOcrReady by remember { mutableStateOf(PdfOcrEngine.isLanguageDataInstalled(context)) }
     val importScope = rememberCoroutineScope()
     var speechState by remember { mutableStateOf("stopped") }
     val speechPrefs = remember { context.getSharedPreferences("speech_settings", android.content.Context.MODE_PRIVATE) }
@@ -443,7 +446,7 @@ private fun TamilAccessApp() {
         when {
             showExitDialog -> showExitDialog = false
             !nameSaved -> showExitDialog = true
-            page == Page.APPEARANCE -> page = Page.SETTINGS
+            page == Page.APPEARANCE || page == Page.ACCESSIBILITY -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> showExitDialog = true
         }
@@ -672,6 +675,12 @@ private fun TamilAccessApp() {
                                     Text(if (isTa) "இருண்ட பயன்பாடு, எழுத்தளவு மற்றும் கான்ட்ராஸ்ட்" else "Dark mode, text size and contrast", modifier = Modifier.padding(top = 6.dp))
                                 }
                             }
+                            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { page = Page.ACCESSIBILITY }) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                                    Text(if (isTa) "அணுகல் வசதிகள்" else "Accessibility", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                    Text(if (isTa) "PDF உரம் பிரித்தெடுத்தல் மற்றும் External OCR" else "PDF text extraction and External OCR", modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
                             Spacer(Modifier.height(18.dp))
                             Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
                             Slider(
@@ -695,6 +704,62 @@ private fun TamilAccessApp() {
                             )
                             Text(if (isTa) "இயல்புநிலை குரல்: eSpeak NG ஆண் குரல்" else "Default voice: eSpeak NG male voice", fontSize = 14.sp)
                             TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "மொழி: தமிழ் (மாற்ற தட்டவும்)" else "Language: English (tap to change)") }
+                        }
+                        Page.ACCESSIBILITY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
+                            TextButton(onClick = { page = Page.SETTINGS }) {
+                                Text(if (isTa) "அமைப்புகளுக்குத் திரும்பு" else "Back to Settings")
+                            }
+                            Text(if (isTa) "அணுகல் வசதிகள்" else "Accessibility", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(16.dp))
+                            Text(if (isTa) "PDF உரம் பிரித்தெடுத்தல்" else "PDF text extraction", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (isTa) "PDF-க்குள் ஏற்கனவே இருக்கும் எழுத்துகளை முதலில் அப்படியே எடுக்கும். எழுத்துகள் இல்லாத ஸ்கேன் PDF பக்கங்களுக்கு External OCR பயன்படுத்தப்படும்." else "First extracts embedded PDF text. Scanned pages without usable text are handled by External OCR.")
+                            Spacer(Modifier.height(18.dp))
+                            Text(if (isTa) "External OCR — தமிழ் மற்றும் ஆங்கிலம்" else "External OCR — Tamil and English", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (isTa) "மொழித் தரவை ஒருமுறை மட்டும் இணையத்தில் இருந்து பதிவிறக்க வேண்டும். அதன் பிறகு OCR இணையம் இல்லாமலும் இயங்கும்." else "Language data is downloaded once. OCR then works offline.")
+                            Spacer(Modifier.height(12.dp))
+                            Text(if (externalOcrReady) {
+                                if (isTa) "External OCR தயாராக உள்ளது." else "External OCR is ready."
+                            } else {
+                                if (isTa) "External OCR மொழித் தரவு இன்னும் பதிவிறக்கப்படவில்லை." else "External OCR language data has not been downloaded."
+                            })
+                            Button(
+                                onClick = {
+                                    if (!ocrDownloading && !externalOcrReady) {
+                                        importScope.launch {
+                                            ocrDownloading = true
+                                            ocrDownloadMessage = if (isTa) "பதிவிறக்கம் தொடங்குகிறது…" else "Download starting…"
+                                            try {
+                                                withContext(Dispatchers.IO) {
+                                                    PdfOcrEngine.downloadLanguageData(context) { status ->
+                                                        Handler(Looper.getMainLooper()).post { ocrDownloadMessage = status }
+                                                    }
+                                                }
+                                                externalOcrReady = true
+                                                ocrDownloadMessage = if (isTa) "External OCR வெற்றிகரமாகத் தயாராகிவிட்டது." else "External OCR is ready."
+                                            } catch (error: Exception) {
+                                                ocrDownloadMessage = error.message ?: if (isTa) "பதிவிறக்கம் தோல்வியடைந்தது." else "Download failed."
+                                            } finally {
+                                                ocrDownloading = false
+                                            }
+                                        }
+                                    }
+                                },
+                                enabled = !ocrDownloading && !externalOcrReady,
+                                modifier = Modifier.fillMaxWidth().semantics {
+                                    contentDescription = if (isTa) "External OCR தமிழ் மற்றும் ஆங்கில மொழித் தரவைப் பதிவிறக்கு" else "Download External OCR Tamil and English language data"
+                                }
+                            ) {
+                                Text(if (ocrDownloading) {
+                                    if (isTa) "பதிவிறக்குகிறது…" else "Downloading…"
+                                } else if (externalOcrReady) {
+                                    if (isTa) "பதிவிறக்கம் முடிந்தது" else "Downloaded"
+                                } else {
+                                    if (isTa) "External OCR பதிவிறக்கு" else "Download External OCR"
+                                })
+                            }
+                            if (ocrDownloadMessage.isNotBlank()) {
+                                Text(ocrDownloadMessage, modifier = Modifier.padding(top = 8.dp))
+                            }
                         }
                         Page.APPEARANCE -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             TextButton(onClick = { page = Page.SETTINGS }) {
