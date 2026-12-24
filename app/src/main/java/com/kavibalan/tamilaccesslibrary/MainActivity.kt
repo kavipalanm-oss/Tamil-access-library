@@ -1018,6 +1018,39 @@ private fun TamilAccessApp() {
                         }
 
                         Page.ACCESSIBILITY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
+                            if (activeOcrJobId != null && ocrStatus in listOf("running", "completed", "failed")) {
+                                Text("PDF OCR", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                                Text(when (ocrStatus) {
+                                    "running" -> if (isTa) "பக்கம் $ocrProgress / $ocrTotal செயல்பாட்டில் உள்ளது." else "Page $ocrProgress / $ocrTotal in progress."
+                                    "completed" -> if (isTa) "OCR வெற்றிகரமாக செய்யப்பட்டது." else "OCR completed successfully."
+                                    "failed" -> if (isTa) "OCR செய்யும்போது பிழை ஏற்பட்டது." else "OCR failed."
+                                    else -> ""
+                                }, modifier = Modifier.padding(vertical = 8.dp))
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    OutlinedButton(onClick = { importScope.launch {
+                                        val snapshot = withContext(Dispatchers.IO) { ocrPageTexts.joinToString(System.lineSeparator() + System.lineSeparator()) }
+                                        if (snapshot.isNotBlank()) saveOcrText(if (ocrStatus == "running") "$activeOcrTitle (தற்காலிக ஆவணம்)" else activeOcrTitle, snapshot)
+                                    } }, enabled = ocrPageTexts.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                                        Text(if (ocrStatus == "running") "தற்காலிக ஆவணத்தை சேமிக்கவும்" else "ஆவணத்தை சேமிக்கவும்", fontSize = 10.sp, maxLines = 2)
+                                    }
+                                    OutlinedButton(onClick = {
+                                        val id = activeOcrJobId
+                                        if (id != null) { val next = !ocrPaused; ocrJobPrefs.edit().putBoolean("paused_$id", next).commit(); ocrPaused = next }
+                                    }, enabled = ocrStatus == "running", modifier = Modifier.weight(0.85f)) {
+                                        Text(if (ocrPaused) "OCR தொடர்க" else "OCR இடைநிறுத்துக", fontSize = 10.sp, maxLines = 2)
+                                    }
+                                    Button(onClick = {
+                                        if (ocrPageTexts.isNotEmpty()) {
+                                            readerPages = ocrPageTexts
+                                            currentBook = BookItem(activeOcrTitle, "background_ocr_$activeOcrJobId.txt")
+                                            pageNumber = 0; readingFromOcr = true; page = Page.READER
+                                        }
+                                    }, enabled = ocrPageTexts.isNotEmpty(), modifier = Modifier.weight(0.8f)) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                        Text("இப்போதே படி", fontSize = 10.sp, maxLines = 2)
+                                    }
+                                }
+                            }
                             Button(
                                 onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
