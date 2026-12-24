@@ -1,6 +1,7 @@
 package com.kavibalan.tamilaccesslibrary
 
 import android.os.Bundle
+import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.SystemClock
 import android.media.AudioAttributes
@@ -553,55 +554,82 @@ private fun TamilAccessApp() {
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            importScope.launch {
-                importingPdf = true
-                try {
-                    val mime = context.contentResolver.getType(uri).orEmpty()
-                    val original = context.contentResolver.query(
-                        uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null
-                    )?.use { cursor ->
-                        if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
-                    }?.takeIf { it.isNotBlank() }
-                        ?: uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')
-                        ?: if (isTa) "புதிய புத்தகம்" else "New book"
-                    val extension = when {
-                        mime.contains("pdf", true) || original.endsWith(".pdf", true) -> ".pdf"
-                        mime.contains("epub", true) || original.endsWith(".epub", true) -> ".epub"
-                        mime.startsWith("text/") || original.endsWith(".txt", true) -> ".txt"
-                        else -> error(if (isTa) "PDF, TXT அல்லது EPUB கோப்பைத் தேர்ந்தெடுக்கவும்." else "Please select a PDF, TXT or EPUB file.")
-                    }
-                    val safeName = "book_${System.currentTimeMillis()}"
-                    val savedName = withContext(Dispatchers.IO) {
-                        val source = File(context.filesDir, "$safeName$extension")
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            source.outputStream().use { output -> input.copyTo(output) }
-                        } ?: error("Could not open selected file")
-                        if (extension == ".pdf") {
-                            try {
-                                val extracted = PdfOcrEngine.extractText(context, source) { status ->
-                                    Handler(Looper.getMainLooper()).post { importMessage = status }
-                                }
-                                val textFile = File(context.filesDir, "$safeName.txt")
-                                textFile.writeText(extracted, Charsets.UTF_8)
-                                source.delete()
-                                textFile.name
-                            } catch (error: Exception) {
-                                source.delete()
-                                throw error
-                            }
-                        } else source.name
-                    }
-                    val item = BookItem(original, savedName)
-                    saveBook(context, item)
-                    books = books + item
-                    importMessage = if (isTa) "புத்தகம் வாசிப்பதற்காக உரையாக மாற்றிச் சேமிக்கப்பட்டது." else "Book text was extracted and saved for reading."
-                } catch (e: Exception) {
-                    importMessage = e.message ?: if (isTa) "கோப்பை இறக்குமதி செய்ய முடியவில்லை." else "Could not import the file."
-                } finally {
-                    importingPdf = false
+    suspend fun saveOcrText(title: String, text: String) {
+        val filename = "ocr_${System.currentTimeMillis()}.txt"
+        withContext(Dispatchers.IO) {
+            File(context.filesDir, filename).writeText(text, Charsets.UTF_8)
+        }
+        val item = BookItem(title, filename)
+        saveBook(context, item)
+        books = books + item
+        importMessage = if (isTa) "OCR மூலம் உரை எடுக்கப்பட்டு நூலகத்தில் சேமிக்கப்பட்டது." else "OCR text was extracted and saved to the library."
+    }
+
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importScope.launch {
+            importingPdf = true
+            importMessage = if (isTa) "PDF-ஐ External OCR மூலம் படிக்கிறது…" else "Reading PDF with External OCR…"
+            try {
+                val original = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                }?.takeIf { it.isNotBlank() } ?: "PDF"
+                val text = withContext(Dispatchers.IO) {
+                    val source = File(context.cacheDir, "ocr_${System.currentTimeMillis()}.pdf")
+                    context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use { output -> input.copyTo(output) } }
+                        ?: error("PDF கோப்பைத் திறக்க முடியவில்லை.")
+                    try {
+                        PdfOcrEngine.extractText(context, source) { status ->
+                            Handler(Looper.getMainLooper()).post { importMessage = status }
+                        }
+                    } finally { source.delete() }
                 }
+                saveOcrText(original, text)
+            } catch (error: Exception) {
+                importMessage = error.message ?: "PDF-ஐ இம்போர்ட் செய்ய முடியவில்லை."
+            } finally { importingPdf = false }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importScope.launch {
+            importingPdf = true
+            try {
+                uris.forEachIndexed { index, uri ->
+                    val title = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
+                    }?.takeIf { it.isNotBlank() } ?: "படம் ${index + 1}"
+                    val text = withContext(Dispatchers.IO) {
+                        val bitmap = context.contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it) }
+                            ?: error("படத்தைத் திறக்க முடியவில்லை.")
+                        try {
+                            PdfOcrEngine.extractImageText(context, bitmap) { status ->
+                                Handler(Looper.getMainLooper()).post { importMessage = status }
+                            }
+                        } finally { bitmap.recycle() }
+                    }
+                    saveOcrText(title, text)
+                }
+            } catch (error: Exception) {
+                importMessage = error.message ?: "படங்களை இம்போர்ட் செய்ய முடியவில்லை."
+            } finally { importingPdf = false }
+        }
+    }
+
+    val cameraCapture = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) importScope.launch {
+            importingPdf = true
+            try {
+                val text = withContext(Dispatchers.IO) {
+                    PdfOcrEngine.extractImageText(context, bitmap) { status ->
+                        Handler(Looper.getMainLooper()).post { importMessage = status }
+                    }
+                }
+                saveOcrText("கேமரா புகைப்படம் ${System.currentTimeMillis()}", text)
+            } catch (error: Exception) {
+                importMessage = error.message ?: "புகைப்படத்திலிருந்து உரையை எடுக்க முடியவில்லை."
+            } finally {
+                bitmap.recycle()
+                importingPdf = false
             }
         }
     }
@@ -683,7 +711,7 @@ private fun TamilAccessApp() {
                     floatingActionButton = {
                         if (page == Page.LIBRARY) {
                             FloatingActionButton(
-                                onClick = { picker.launch(arrayOf("application/pdf", "text/plain", "application/epub+zip", "application/octet-stream")) },
+                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
                                 modifier = Modifier.semantics {
                                     contentDescription = if (isTa) "சேமிப்பு பக்கத்திலிருந்து TXT அல்லது EPUB புத்தகத்தை இறக்குமதி செய்ய கூட்டல் பொத்தானை இருமுறை தட்டவும்" else "Double tap Add to import a TXT or EPUB book from device storage"
                                 }
@@ -777,12 +805,6 @@ private fun TamilAccessApp() {
                                 Column(Modifier.fillMaxWidth().padding(18.dp)) {
                                     Text(if (isTa) "வண்ணங்கள் மற்றும் தீம் மாறுபாடு" else "Appearance and Theme", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                                     Text(if (isTa) "இருண்ட பயன்பாடு, எழுத்தளவு மற்றும் கான்ட்ராஸ்ட்" else "Dark mode, text size and contrast", modifier = Modifier.padding(top = 6.dp))
-                                }
-                            }
-                            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { page = Page.ACCESSIBILITY }) {
-                                Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                                    Text(if (isTa) "அணுகல் வசதிகள்" else "Accessibility", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    Text(if (isTa) "PDF உரம் பிரித்தெடுத்தல் மற்றும் External OCR" else "PDF text extraction and External OCR", modifier = Modifier.padding(top = 6.dp))
                                 }
                             }
                             Card(Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { page = Page.PLAYBACK }) {
@@ -941,59 +963,22 @@ private fun TamilAccessApp() {
                         }
 
                         Page.ACCESSIBILITY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
-                            TextButton(onClick = { page = Page.SETTINGS }) {
-                                Text(if (isTa) "அமைப்புகளுக்குத் திரும்பு" else "Back to Settings")
-                            }
-                            Text(if (isTa) "அணுகல் வசதிகள்" else "Accessibility", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(16.dp))
-                            Text(if (isTa) "PDF உரம் பிரித்தெடுத்தல்" else "PDF text extraction", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(if (isTa) "PDF-க்குள் ஏற்கனவே இருக்கும் எழுத்துகளை முதலில் அப்படியே எடுக்கும். எழுத்துகள் இல்லாத ஸ்கேன் PDF பக்கங்களுக்கு External OCR பயன்படுத்தப்படும்." else "First extracts embedded PDF text. Scanned pages without usable text are handled by External OCR.")
-                            Spacer(Modifier.height(18.dp))
-                            Text(if (isTa) "External OCR — தமிழ் மற்றும் ஆங்கிலம்" else "External OCR — Tamil and English", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(if (isTa) "மொழித் தரவை ஒருமுறை மட்டும் இணையத்தில் இருந்து பதிவிறக்க வேண்டும். அதன் பிறகு OCR இணையம் இல்லாமலும் இயங்கும்." else "Language data is downloaded once. OCR then works offline.")
-                            Spacer(Modifier.height(12.dp))
-                            Text(if (externalOcrReady) {
-                                if (isTa) "External OCR தயாராக உள்ளது." else "External OCR is ready."
-                            } else {
-                                if (isTa) "External OCR மொழித் தரவு இன்னும் பதிவிறக்கப்படவில்லை." else "External OCR language data has not been downloaded."
-                            })
                             Button(
-                                onClick = {
-                                    if (!ocrDownloading && !externalOcrReady) {
-                                        importScope.launch {
-                                            ocrDownloading = true
-                                            ocrDownloadMessage = if (isTa) "பதிவிறக்கம் தொடங்குகிறது…" else "Download starting…"
-                                            try {
-                                                withContext(Dispatchers.IO) {
-                                                    PdfOcrEngine.downloadLanguageData(context) { status ->
-                                                        Handler(Looper.getMainLooper()).post { ocrDownloadMessage = status }
-                                                    }
-                                                }
-                                                externalOcrReady = true
-                                                ocrDownloadMessage = if (isTa) "External OCR வெற்றிகரமாகத் தயாராகிவிட்டது." else "External OCR is ready."
-                                            } catch (error: Exception) {
-                                                ocrDownloadMessage = error.message ?: if (isTa) "பதிவிறக்கம் தோல்வியடைந்தது." else "Download failed."
-                                            } finally {
-                                                ocrDownloading = false
-                                            }
-                                        }
-                                    }
-                                },
-                                enabled = !ocrDownloading && !externalOcrReady,
-                                modifier = Modifier.fillMaxWidth().semantics {
-                                    contentDescription = if (isTa) "External OCR தமிழ் மற்றும் ஆங்கில மொழித் தரவைப் பதிவிறக்கு" else "Download External OCR Tamil and English language data"
-                                }
-                            ) {
-                                Text(if (ocrDownloading) {
-                                    if (isTa) "பதிவிறக்குகிறது…" else "Downloading…"
-                                } else if (externalOcrReady) {
-                                    if (isTa) "பதிவிறக்கம் முடிந்தது" else "Downloaded"
-                                } else {
-                                    if (isTa) "External OCR பதிவிறக்கு" else "Download External OCR"
-                                })
-                            }
-                            if (ocrDownloadMessage.isNotBlank()) {
-                                Text(ocrDownloadMessage, modifier = Modifier.padding(top = 8.dp))
+                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            ) { Text("சேமிப்பகத்திலிருந்து PDFஐ இம்போர்ட் செய்க.") }
+                            Button(
+                                onClick = { imagePicker.launch(arrayOf("image/*")) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            ) { Text("சேமிப்பகத்திலிருந்து படங்களை இம்போர்ட் செய்க.") }
+                            Button(
+                                onClick = { cameraCapture.launch(null) },
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+                            ) { Text("கேமரா மூலம் புகைப்படம் எடுக்கவும்.") }
+                            if (importingPdf) {
+                                Text(importMessage, modifier = Modifier.padding(top = 12.dp))
+                            } else if (importMessage.isNotBlank()) {
+                                Text(importMessage, modifier = Modifier.padding(top = 12.dp))
                             }
                         }
                         Page.APPEARANCE -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
