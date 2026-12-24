@@ -301,8 +301,9 @@ private class EspeakBookReader(
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "page_announcement")
     }
 
-    fun play(pages: List<String>, fromPage: Int = 0) {
+    fun play(pages: List<String>, fromPage: Int = 0, isTamil: Boolean = true) {
         stopInternal()
+        announcementLocale = if (isTamil) Locale("ta", "IN") else Locale.UK
         chunks = speechChunks(pages, fromPage)
         index = 0
         lastPage = fromPage
@@ -708,7 +709,7 @@ private fun TamilAccessApp() {
                                 IconButton(
                                     onClick = {
                                         if (speechState == "speaking" || speechState == "loading" || speechState == "paused") speechReader?.stop()
-                                        else speechReader?.play(readerPages, pageNumber)
+                                        else speechReader?.play(readerPages, pageNumber, isTa)
                                     },
                                     modifier = Modifier.semantics { contentDescription = if (isTa) "வாசிப்பை தொடங்கு அல்லது நிறுத்து" else "Play or stop reading" }
                                 ) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
