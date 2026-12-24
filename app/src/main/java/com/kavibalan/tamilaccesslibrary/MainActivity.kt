@@ -54,6 +54,12 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collect
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import java.util.UUID
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY, PLAYBACK }
 private enum class Language { TA, EN }
@@ -494,6 +500,16 @@ private fun TamilAccessApp() {
     var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0).coerceAtLeast(0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
     var importingPdf by remember { mutableStateOf(false) }
+    val ocrJobPrefs = remember { context.getSharedPreferences(BackgroundOcrWorker.PREFS, android.content.Context.MODE_PRIVATE) }
+    var activeOcrJobId by remember { mutableStateOf(ocrJobPrefs.getString("active_job_id", null)) }
+    var activeOcrTitle by remember { mutableStateOf(ocrJobPrefs.getString("active_title", "PDF").orEmpty()) }
+    var ocrProgress by remember { mutableIntStateOf(0) }
+    var ocrTotal by remember { mutableIntStateOf(0) }
+    var ocrStatus by remember { mutableStateOf("idle") }
+    var ocrPaused by remember { mutableStateOf(false) }
+    var readingFromOcr by remember { mutableStateOf(false) }
+    var ocrPageTexts by remember { mutableStateOf(emptyList<String>()) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     var ocrDownloading by remember { mutableStateOf(false) }
     var ocrDownloadMessage by remember { mutableStateOf("") }
     var externalOcrReady by remember { mutableStateOf(PdfOcrEngine.isLanguageDataInstalled(context)) }
@@ -544,9 +560,39 @@ private fun TamilAccessApp() {
         speechReader?.setTimeAnnouncement(timeAnnouncementEnabled, timeIntervalMinutes)
     }
 
+    LaunchedEffect(activeOcrJobId) {
+        val jobId = activeOcrJobId ?: return@LaunchedEffect
+        WorkManager.getInstance(context).getWorkInfosForUniqueWorkFlow("background_ocr_$jobId").collect { infos ->
+            val info = infos.firstOrNull()
+            if (info != null) {
+                ocrProgress = info.progress.getInt(BackgroundOcrWorker.KEY_CURRENT, ocrProgress)
+                ocrTotal = info.progress.getInt(BackgroundOcrWorker.KEY_TOTAL, ocrTotal)
+                ocrStatus = when (info.state) {
+                    androidx.work.WorkInfo.State.ENQUEUED, androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.BLOCKED -> "running"
+                    androidx.work.WorkInfo.State.SUCCEEDED -> "completed"
+                    androidx.work.WorkInfo.State.FAILED -> "failed"
+                    androidx.work.WorkInfo.State.CANCELLED -> "cancelled"
+                }
+                ocrPaused = ocrJobPrefs.getBoolean("paused_$jobId", false)
+                val dir = File(context.filesDir, "background_ocr/$jobId/pages")
+                val loaded = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".txt") }?.sortedBy { it.name }?.map { it.readText(Charsets.UTF_8) } ?: emptyList()
+                if (loaded != ocrPageTexts) {
+                    ocrPageTexts = loaded
+                    if (readingFromOcr) { readerPages = loaded; if (pageNumber >= readerPages.size) pageNumber = (readerPages.size - 1).coerceAtLeast(0) }
+                }
+                if (info.state == androidx.work.WorkInfo.State.SUCCEEDED) {
+                    books = savedBooks(context)
+                    val savedName = info.outputData.getString(BackgroundOcrWorker.KEY_BOOK_FILE)
+                    if (savedName != null) { currentBook = BookItem(activeOcrTitle, savedName); if (readingFromOcr) readerPages = pagesOf(File(context.filesDir, savedName).readText(Charsets.UTF_8)) }
+                }
+                if (info.state == androidx.work.WorkInfo.State.FAILED) importMessage = info.outputData.getString(BackgroundOcrWorker.KEY_ERROR) ?: "OCR செய்ய முடியவில்லை."
+            }
+        }
+    }
     BackHandler(enabled = true) {
         when {
             showExitDialog -> showExitDialog = false
+            page == Page.READER && readingFromOcr -> { page = Page.ACCESSIBILITY; readingFromOcr = false }
             !nameSaved -> showExitDialog = true
             page == Page.APPEARANCE || page == Page.ACCESSIBILITY || page == Page.PLAYBACK -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
