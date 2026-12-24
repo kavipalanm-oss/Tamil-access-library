@@ -112,6 +112,31 @@ internal object PdfOcrEngine {
         return result
     }
 
+    fun extractImageText(context: Context, bitmap: Bitmap, onProgress: (String) -> Unit = {}): String {
+        ensureModel(context, "tam")
+        ensureModel(context, "eng")
+        onProgress("External OCR படத்தைப் படிக்கிறது…")
+        val tess = TessBaseAPI()
+        check(tess.init(File(context.filesDir, DATA_DIR).absolutePath, "tam+eng")) {
+            tess.recycle()
+            "External OCR-ஐ தொடங்க முடியவில்லை. மொழித் தரவை மீண்டும் பதிவிறக்கவும்."
+        }
+        return try {
+            val prepared = improveForOcr(bitmap)
+            try {
+                tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
+                tess.setImage(prepared)
+                tess.getUTF8Text().orEmpty().trim().also {
+                    require(it.isNotBlank()) { "இந்தப் படத்தில் இருந்து உரையை OCR மூலம் பெற முடியவில்லை." }
+                }
+            } finally {
+                prepared.recycle()
+            }
+        } finally {
+            tess.recycle()
+        }
+    }
+
     fun downloadLanguageData(context: Context, onProgress: (String) -> Unit = {}) {
         onProgress("தமிழ் OCR மொழித் தரவைப் பதிவிறக்குகிறது…")
         ensureModel(context, "tam")
