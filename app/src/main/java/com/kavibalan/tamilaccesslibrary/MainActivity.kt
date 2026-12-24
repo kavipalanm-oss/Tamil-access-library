@@ -246,6 +246,9 @@ private class EspeakBookReader(
                         resumeOffset = start
                     }
                 })
+                // Reapply persisted rate and pitch after the TTS engine is fully initialized.
+                // Settings may have been selected before the engine finished starting.
+                applyVoiceSettings()
                 if (pendingAnnouncement != null) speakPendingAnnouncement() else if (chunks.isNotEmpty()) speakCurrent()
             } else onState("error")
         }, context.packageName)
@@ -869,8 +872,9 @@ private fun TamilAccessApp() {
                                 }
                             }
                             Spacer(Modifier.height(18.dp))
-                            Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
+                            Text("Speech Rate ${speechRate.toInt()}%", fontWeight = FontWeight.SemiBold)
                             Slider(
+                                modifier = Modifier.semantics { contentDescription = "Speech Rate ${speechRate.toInt()}% Slider" },
                                 value = speechRate,
                                 onValueChange = {
                                     speechRate = it
@@ -879,8 +883,9 @@ private fun TamilAccessApp() {
                                 },
                                 valueRange = 0f..600f
                             )
-                            Text(if (isTa) "குரல் உயரம்: ${speechPitch.toInt()}" else "Voice pitch: ${speechPitch.toInt()}", fontWeight = FontWeight.SemiBold)
+                            Text("Pitch ${speechPitch.toInt()}%", fontWeight = FontWeight.SemiBold)
                             Slider(
+                                modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()}% Slider" },
                                 value = speechPitch,
                                 onValueChange = {
                                     speechPitch = it
@@ -994,14 +999,14 @@ private fun TamilAccessApp() {
                                     title = { Text(if (isTa) "குரல் அமைப்புகள்" else "Voice settings") },
                                     text = {
                                         Column {
-                                            Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}")
-                                            Slider(value = speechRate, onValueChange = {
+                                            Text("Speech Rate ${speechRate.toInt()}%")
+                                            Slider(modifier = Modifier.semantics { contentDescription = "Speech Rate ${speechRate.toInt()}% Slider" }, value = speechRate, onValueChange = {
                                                 speechRate = it
                                                 speechPrefs.edit().putInt("speech_rate", it.toInt()).commit()
                                                 speechReader?.setRatePitch(it.toInt(), speechPitch.toInt())
                                             }, valueRange = 0f..600f)
-                                            Text(if (isTa) "குரல் உயரம்: ${speechPitch.toInt()}" else "Voice pitch: ${speechPitch.toInt()}")
-                                            Slider(value = speechPitch, onValueChange = {
+                                            Text("Pitch ${speechPitch.toInt()}%")
+                                            Slider(modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()}% Slider" }, value = speechPitch, onValueChange = {
                                                 speechPitch = it
                                                 speechPrefs.edit().putInt("speech_pitch", it.toInt()).commit()
                                                 speechReader?.setRatePitch(speechRate.toInt(), it.toInt())
