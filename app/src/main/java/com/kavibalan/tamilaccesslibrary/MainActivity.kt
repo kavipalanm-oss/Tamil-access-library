@@ -188,6 +188,9 @@ private class EspeakBookReader(
     private var batteryAnnouncementEnabled = false
     private var batteryIntervalMinutes = 0
     private var lastBatteryAnnouncementAt = 0L
+    private var timeAnnouncementEnabled = false
+    private var timeIntervalMinutes = 60
+    private var lastTimeAnnouncementAt = 0L
 
     init {
         tts = TextToSpeech(context.applicationContext, { status ->
@@ -204,7 +207,7 @@ private class EspeakBookReader(
                                 } else {
                                     onState("stopped")
                                 }
-                            } else if (utteranceId == "battery_announcement") {
+                            } else if (utteranceId == "battery_announcement" || utteranceId == "time_announcement") {
                                 speakCurrent()
                             } else if (utteranceId?.startsWith("battery_test_") == true) {
                                 // A test utterance must not advance the book's reading position.
@@ -214,10 +217,15 @@ private class EspeakBookReader(
                                 index++
                                 val nextPage = chunks.getOrNull(index)?.page
                                 val intervalMinutes = when (batteryIntervalMinutes) { 61 -> 60; 62 -> 120; else -> batteryIntervalMinutes }
-                                if (completedPage != null && nextPage != null && nextPage != completedPage &&
-                                    batteryAnnouncementEnabled && intervalMinutes > 0 &&
-                                    SystemClock.elapsedRealtime() - lastBatteryAnnouncementAt >= intervalMinutes * 60_000L) {
+                                val pageBoundary = completedPage != null && nextPage != null && nextPage != completedPage
+                                val batteryDue = pageBoundary && batteryAnnouncementEnabled && intervalMinutes > 0 &&
+                                    SystemClock.elapsedRealtime() - lastBatteryAnnouncementAt >= intervalMinutes * 60_000L
+                                val timeDue = pageBoundary && timeAnnouncementEnabled && timeIntervalMinutes > 0 &&
+                                    SystemClock.elapsedRealtime() - lastTimeAnnouncementAt >= timeIntervalMinutes * 60_000L
+                                if (batteryDue) {
                                     speakBatteryAnnouncement()
+                                } else if (timeDue) {
+                                    speakTimeAnnouncement()
                                 } else {
                                     speakCurrent()
                                 }
@@ -240,6 +248,34 @@ private class EspeakBookReader(
         if (enabled && !batteryAnnouncementEnabled) lastBatteryAnnouncementAt = SystemClock.elapsedRealtime()
         batteryAnnouncementEnabled = enabled
         batteryIntervalMinutes = intervalMinutes.coerceIn(0, 62)
+    }
+
+    fun setTimeAnnouncement(enabled: Boolean, intervalMinutes: Int) {
+        if (enabled && !timeAnnouncementEnabled) lastTimeAnnouncementAt = SystemClock.elapsedRealtime()
+        timeAnnouncementEnabled = enabled
+        timeIntervalMinutes = intervalMinutes.coerceIn(1, 60)
+    }
+
+    private fun speakTimeAnnouncement() {
+        val now = java.util.Calendar.getInstance()
+        val hour24 = now.get(java.util.Calendar.HOUR_OF_DAY)
+        val hour12 = (hour24 % 12).let { if (it == 0) 12 else it }
+        val minute = now.get(java.util.Calendar.MINUTE)
+        val message = if (announcementLocale.language == "ta") {
+            val period = when {
+                hour24 < 12 -> "காலை"
+                hour24 < 16 -> "மதியம்"
+                hour24 < 20 -> "மாலை"
+                else -> "இரவு"
+            }
+            if (minute == 0) "இப்போது $period $hour12 மணி" else "இப்போது $period $hour12 மணி $minute நிமிடம்"
+        } else {
+            "The time is $hour12:${minute.toString().padStart(2, '0')} ${if (hour24 < 12) "AM" else "PM"}."
+        }
+        lastTimeAnnouncementAt = SystemClock.elapsedRealtime()
+        tts?.setLanguage(announcementLocale)
+        applyVoiceSettings()
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "time_announcement")
     }
 
     private fun speakBatteryAnnouncement() {
@@ -470,6 +506,9 @@ private fun TamilAccessApp() {
     var batteryAnnouncementEnabled by remember { mutableStateOf(speechPrefs.getBoolean("battery_announcement", false)) }
     var batteryIntervalMinutes by remember { mutableIntStateOf(speechPrefs.getInt("battery_interval_minutes", 0)) }
     var intervalMenuExpanded by remember { mutableStateOf(false) }
+    var timeAnnouncementEnabled by remember { mutableStateOf(speechPrefs.getBoolean("time_announcement", false)) }
+    var timeIntervalMinutes by remember { mutableIntStateOf(speechPrefs.getInt("time_interval_minutes", 60).coerceIn(1, 60)) }
+    var timeIntervalMenuExpanded by remember { mutableStateOf(false) }
     var voiceSettingsDialog by remember { mutableStateOf(false) }
     val isTa = language == Language.TA
     LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).commit() }
@@ -487,6 +526,7 @@ private fun TamilAccessApp() {
         speechReader = reader
         reader.setRatePitch(speechRate.toInt(), speechPitch.toInt())
         reader.setBatteryAnnouncement(batteryAnnouncementEnabled, batteryIntervalMinutes)
+        reader.setTimeAnnouncement(timeAnnouncementEnabled, timeIntervalMinutes)
         val pageSound = PageTurnSound()
         pageTurnSound = pageSound
         onDispose { reader.shutdown(); speechReader = null; pageSound.release(); pageTurnSound = null }
@@ -496,6 +536,11 @@ private fun TamilAccessApp() {
         speechPrefs.edit().putBoolean("battery_announcement", batteryAnnouncementEnabled)
             .putInt("battery_interval_minutes", batteryIntervalMinutes).commit()
         speechReader?.setBatteryAnnouncement(batteryAnnouncementEnabled, batteryIntervalMinutes)
+    }
+    LaunchedEffect(timeAnnouncementEnabled, timeIntervalMinutes) {
+        speechPrefs.edit().putBoolean("time_announcement", timeAnnouncementEnabled)
+            .putInt("time_interval_minutes", timeIntervalMinutes).commit()
+        speechReader?.setTimeAnnouncement(timeAnnouncementEnabled, timeIntervalMinutes)
     }
 
     BackHandler(enabled = true) {
@@ -788,6 +833,34 @@ private fun TamilAccessApp() {
                                     if (isTa) "பேட்டரி அறிவிப்பு" else "Battery announcement",
                                     modifier = Modifier.weight(1f).clickable { batteryAnnouncementEnabled = !batteryAnnouncementEnabled }
                                 )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = timeAnnouncementEnabled,
+                                    onCheckedChange = { timeAnnouncementEnabled = it },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = if (isTa) "நேர அறிவிப்பு, ${if (timeAnnouncementEnabled) "டிக் செய்யப்பட்டது" else "டிக் செய்யப்படவில்லை"}" else "Time announcement, ${if (timeAnnouncementEnabled) "checked" else "not checked"}"
+                                    }
+                                )
+                                Text(
+                                    if (isTa) "நேர அறிவிப்பு" else "Time announcement",
+                                    modifier = Modifier.weight(1f).clickable { timeAnnouncementEnabled = !timeAnnouncementEnabled }
+                                )
+                                if (timeAnnouncementEnabled) {
+                                    Box {
+                                        OutlinedButton(onClick = { timeIntervalMenuExpanded = true }) {
+                                            Text(if (isTa) "$timeIntervalMinutes நிமிடம்" else "$timeIntervalMinutes minute${if (timeIntervalMinutes == 1) "" else "s"}")
+                                        }
+                                        DropdownMenu(expanded = timeIntervalMenuExpanded, onDismissRequest = { timeIntervalMenuExpanded = false }) {
+                                            (1..60).forEach { minutes ->
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isTa) "$minutes நிமிடம்" else "$minutes minute${if (minutes == 1) "" else "s"}") },
+                                                    onClick = { timeIntervalMinutes = minutes; timeIntervalMenuExpanded = false }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             if (batteryAnnouncementEnabled) {
                                 Row(
