@@ -2,7 +2,7 @@ name: Build Android APK
 
 on:
   push:
-    branches: [ interface-v1 ]
+    branches: [ interface-v1, ocr-background-reader ]
   workflow_dispatch:
 
 jobs:
