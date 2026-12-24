@@ -614,25 +614,34 @@ private fun TamilAccessApp() {
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importScope.launch {
             importingPdf = true
-            importMessage = if (isTa) "PDF-ஐ External OCR மூலம் படிக்கிறது…" else "Reading PDF with External OCR…"
             try {
                 val original = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
                 }?.takeIf { it.isNotBlank() } ?: "PDF"
-                val text = withContext(Dispatchers.IO) {
-                    val source = File(context.cacheDir, "ocr_${System.currentTimeMillis()}.pdf")
+                val jobId = UUID.randomUUID().toString()
+                val jobDir = File(context.filesDir, "background_ocr/$jobId").apply { mkdirs() }
+                val source = File(jobDir, "source.pdf")
+                withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use { output -> input.copyTo(output) } }
                         ?: error("PDF கோப்பைத் திறக்க முடியவில்லை.")
-                    try {
-                        PdfOcrEngine.extractText(context, source) { status ->
-                            Handler(Looper.getMainLooper()).post { importMessage = status }
-                        }
-                    } finally { source.delete() }
                 }
-                saveOcrText(original, text)
-            } catch (error: Exception) {
-                importMessage = error.message ?: "PDF-ஐ இம்போர்ட் செய்ய முடியவில்லை."
-            } finally { importingPdf = false }
+                activeOcrJobId = jobId
+                activeOcrTitle = original.substringBeforeLast('.', original)
+                ocrPageTexts = emptyList(); ocrProgress = 0; ocrTotal = 0; ocrStatus = "running"; ocrPaused = false
+                ocrJobPrefs.edit().putString("active_job_id", jobId).putString("active_title", activeOcrTitle).putBoolean("paused_$jobId", false).commit()
+                if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+                val request = OneTimeWorkRequestBuilder<BackgroundOcrWorker>().setInputData(workDataOf(
+                    BackgroundOcrWorker.KEY_JOB_ID to jobId,
+                    BackgroundOcrWorker.KEY_TITLE to activeOcrTitle,
+                    BackgroundOcrWorker.KEY_SOURCE to source.absolutePath
+                )).addTag("background_pdf_ocr").build()
+                WorkManager.getInstance(context).enqueueUniqueWork("background_ocr_$jobId", ExistingWorkPolicy.REPLACE, request)
+                importMessage = if (isTa) "இந்த PDF-ஐ OCR செய்யக் கொஞ்ச நேரம் ஆகலாம். கீழே உள்ள ‘இப்போதே படி’ பட்டனை அழுத்தி, OCR நடக்கும்போதே படிக்கலாம். OCR பின்னணியில் தொடர்ந்து நடக்கும்." else "This PDF may take some time to OCR. Tap Read Now to read while OCR continues in the background."
+                page = Page.ACCESSIBILITY
+            } catch (error: Exception) { importMessage = error.message ?: "PDF-ஐ இம்போர்ட் செய்ய முடியவில்லை." }
+            finally { importingPdf = false }
         }
     }
 
