@@ -206,6 +206,8 @@ private class EspeakBookReader(
                                 }
                             } else if (utteranceId == "battery_announcement") {
                                 speakCurrent()
+                            } else if (utteranceId?.startsWith("battery_test_") == true) {
+                                // A test utterance must not advance the book's reading position.
                             } else if (!paused) {
                                 resumeOffset = 0
                                 val completedPage = chunks.getOrNull(index)?.page
@@ -828,8 +830,8 @@ private fun TamilAccessApp() {
                                 }
                                 TextButton(onClick = {
                                     val manager = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
-                                    val level = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: 0
-                                    speechReader?.speakBatteryTest(isTa, level)
+                                    val level = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 }
+                                    if (level != null) speechReader?.speakBatteryTest(isTa, level)
                                 }) {
                                     Text(if (isTa) "குரலைச் சோதிக்கவும்" else "Test voice")
                                 }
