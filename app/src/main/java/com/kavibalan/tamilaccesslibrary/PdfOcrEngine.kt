@@ -37,72 +37,70 @@ internal object PdfOcrEngine {
     ): String {
         require(pdfFile.isFile && pdfFile.length() > 0L) { "PDF கோப்பு காலியாக உள்ளது." }
         PDFBoxResourceLoader.init(context.applicationContext)
-        val pageTexts = mutableListOf<String>()
-        val pagesNeedingOcr = mutableListOf<Int>()
+        val resultPages = mutableListOf<String>()
         PDDocument.load(pdfFile).use { document ->
             require(!document.isEncrypted) { "கடவுச்சொல் பாதுகாப்புள்ள PDF-ஐ இப்போது திறக்க முடியவில்லை." }
             val total = document.numberOfPages
-            for (pageIndex in 0 until total) {
-                beforePage()
-                onProgress("PDF உரையைப் படிக்கிறது: ${pageIndex + 1}/$total")
+            val embedded = (0 until total).map { pageIndex ->
                 val stripper = PDFTextStripper().apply {
                     startPage = pageIndex + 1
                     endPage = pageIndex + 1
                     sortByPosition = true
                 }
-                val extracted = stripper.getText(document)
-                if (isUsableText(extracted)) pageTexts.add(extracted)
-                else {
-                    pageTexts.add("")
-                    pagesNeedingOcr.add(pageIndex)
-                }
+                stripper.getText(document).takeIf { isUsableText(it) }
             }
-            if (pagesNeedingOcr.isNotEmpty()) {
+            val needsOcr = embedded.any { it == null }
+            if (needsOcr) {
                 onProgress("தமிழ் OCR மொழித் தரவைத் தயாரிக்கிறது…")
                 ensureModel(context, "tam")
                 ensureModel(context, "eng")
-                val tess = TessBaseAPI()
+            }
+            val tess = if (needsOcr) TessBaseAPI() else null
+            if (tess != null) {
                 check(tess.init(File(context.filesDir, DATA_DIR).absolutePath, "tam+eng")) {
                     tess.recycle()
                     "OCR-ஐ தொடங்க முடியவில்லை. மொழித் தரவை மீண்டும் பதிவிறக்கவும்."
                 }
-                try {
-                    ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                        PdfRenderer(descriptor).use { renderer ->
-                            for (pageIndex in pagesNeedingOcr) {
-                                beforePage()
-                                onProgress("பக்கம் ${pageIndex + 1} / $total ஸ்கேன் ஆகிறது")
-                                val page = renderer.openPage(pageIndex)
-                                val bitmap = try {
-                                    val maxDimension = maxOf(page.width, page.height).coerceAtLeast(1)
-                                    val scale = minOf(2.5f, 3000f / maxDimension)
-                                    val width = (page.width * scale).toInt().coerceAtLeast(1)
-                                    val height = (page.height * scale).toInt().coerceAtLeast(1)
-                                    Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { image ->
-                                        image.eraseColor(Color.WHITE)
-                                        page.render(image, Rect(0, 0, width, height), null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                                    }
-                                } finally { page.close() }
-                                val prepared = improveForOcr(bitmap)
-                                try {
-                                    tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
-                                    tess.setImage(prepared)
-                                    pageTexts[pageIndex] = tess.getUTF8Text().orEmpty()
-                                } finally {
-                                    if (prepared !== bitmap) prepared.recycle()
-                                    bitmap.recycle()
+            }
+            try {
+                val renderBlock: (PdfRenderer?) -> Unit = { renderer ->
+                    for (index in 0 until total) {
+                        beforePage()
+                        onProgress("பக்கம் ${index + 1} / $total ஸ்கேன் ஆகிறது")
+                        val text = embedded[index] ?: run {
+                            val page = renderer!!.openPage(index)
+                            val bitmap = try {
+                                val maxDimension = maxOf(page.width, page.height).coerceAtLeast(1)
+                                val scale = minOf(2.5f, 3000f / maxDimension)
+                                val width = (page.width * scale).toInt().coerceAtLeast(1)
+                                val height = (page.height * scale).toInt().coerceAtLeast(1)
+                                Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { image ->
+                                    image.eraseColor(Color.WHITE)
+                                    page.render(image, Rect(0, 0, width, height), null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 }
+                            } finally { page.close() }
+                            val prepared = improveForOcr(bitmap)
+                            try {
+                                tess!!.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
+                                tess.setImage(prepared)
+                                tess.getUTF8Text().orEmpty()
+                            } finally {
+                                if (prepared !== bitmap) prepared.recycle()
+                                bitmap.recycle()
                             }
                         }
+                        resultPages.add(text)
+                        onPage(index + 1, total, text)
                     }
-                } finally { tess.recycle() }
-            }
-            for (index in pageTexts.indices) {
-                beforePage()
-                onPage(index + 1, total, pageTexts[index])
-            }
+                }
+                if (needsOcr) {
+                    ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                        PdfRenderer(descriptor).use { renderer -> renderBlock(renderer) }
+                    }
+                } else renderBlock(null)
+            } finally { tess?.recycle() }
         }
-        val result = pageTexts.joinToString("\n\n").trim()
+        val result = resultPages.joinToString("\n\n").trim()
         require(result.isNotBlank()) { "இந்த PDF-ல் இருந்து உரையைப் பெற முடியவில்லை." }
         return result
     }
