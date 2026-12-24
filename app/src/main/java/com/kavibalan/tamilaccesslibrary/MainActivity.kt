@@ -668,15 +668,16 @@ private fun TamilAccessApp() {
                     bottomBar = {
                         NavigationBar {
                             NavigationBarItem(page == Page.HOME, { page = Page.HOME }, icon = { Icon(Icons.Default.Home, contentDescription = if (isTa) "முகப்பு" else "Home") }, label = { Text(if (isTa) "முகப்பு" else "Home") })
-                            NavigationBarItem(page == Page.LIBRARY, { page = Page.LIBRARY }, icon = { Icon(Icons.Default.LibraryBooks, contentDescription = if (isTa) "நூலகம்" else "Library") }, label = { Text(if (isTa) "நூலகம்" else "Library") })
                             NavigationBarItem(page == Page.READER, {
                                 if (currentBook != null) {
                                     if (readerPages.isEmpty()) readerPages = runCatching { pagesOf(loadBookText(context, currentBook!!)) }.getOrDefault(emptyList())
                                     pageNumber = pageNumber.coerceIn(0, (readerPages.size - 1).coerceAtLeast(0))
                                     page = Page.READER
                                 } else page = Page.LIBRARY
-                            }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "வாசிப்பு" else "Reader") }, label = { Text(if (isTa) "வாசிப்பு" else "Reader") })
-                            NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "அமைப்புகள்" else "Settings") }, label = { Text(if (isTa) "அமைப்புகள்" else "Settings") })
+                            }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "ரீடர்" else "Reader") }, label = { Text(if (isTa) "ரீடர்" else "Reader") })
+                            NavigationBarItem(page == Page.LIBRARY, { page = Page.LIBRARY }, icon = { Icon(Icons.Default.LibraryBooks, contentDescription = if (isTa) "லைப்ரரி" else "Library") }, label = { Text(if (isTa) "லைப்ரரி" else "Library") })
+                            NavigationBarItem(page == Page.ACCESSIBILITY, { page = Page.ACCESSIBILITY }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "OCR" else "OCR") }, label = { Text("OCR") })
+                            NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "செட்டிங்ஸ்" else "Settings") }, label = { Text(if (isTa) "செட்டிங்ஸ்" else "Settings") })
                         }
                     },
                     floatingActionButton = {
