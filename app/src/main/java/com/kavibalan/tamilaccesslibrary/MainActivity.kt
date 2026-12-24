@@ -1,6 +1,8 @@
 package com.kavibalan.tamilaccesslibrary
 
 import android.os.Bundle
+import android.os.BatteryManager
+import android.os.SystemClock
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -52,7 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY }
+private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY, PLAYBACK }
 private enum class Language { TA, EN }
 private data class BookItem(val title: String, val filename: String)
 
@@ -183,6 +185,9 @@ private class EspeakBookReader(
     private var pendingAnnouncement: String? = null
     private var announcementLocale: Locale = Locale("ta", "IN")
     private var continueAfterAnnouncement = false
+    private var batteryAnnouncementEnabled = false
+    private var batteryIntervalMinutes = 0
+    private var lastBatteryAnnouncementAt = 0L
 
     init {
         tts = TextToSpeech(context.applicationContext, { status ->
@@ -199,10 +204,20 @@ private class EspeakBookReader(
                                 } else {
                                     onState("stopped")
                                 }
+                            } else if (utteranceId == "battery_announcement") {
+                                speakCurrent()
                             } else if (!paused) {
                                 resumeOffset = 0
+                                val completedPage = chunks.getOrNull(index)?.page
                                 index++
-                                speakCurrent()
+                                val nextPage = chunks.getOrNull(index)?.page
+                                if (completedPage != null && nextPage != null && nextPage != completedPage &&
+                                    batteryAnnouncementEnabled && batteryIntervalMinutes > 0 &&
+                                    SystemClock.elapsedRealtime() - lastBatteryAnnouncementAt >= batteryIntervalMinutes * 60_000L) {
+                                    speakBatteryAnnouncement()
+                                } else {
+                                    speakCurrent()
+                                }
                             }
                         }
                     }
@@ -216,6 +231,30 @@ private class EspeakBookReader(
                 if (pendingAnnouncement != null) speakPendingAnnouncement() else if (chunks.isNotEmpty()) speakCurrent()
             } else onState("error")
         }, context.packageName)
+    }
+
+    fun setBatteryAnnouncement(enabled: Boolean, intervalMinutes: Int) {
+        batteryAnnouncementEnabled = enabled
+        batteryIntervalMinutes = intervalMinutes.coerceIn(0, 120)
+    }
+
+    private fun speakBatteryAnnouncement() {
+        val manager = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
+        val level = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: return speakCurrent()
+        val message = if (announcementLocale.language == "ta") "பேட்டரி $level விழுக்காடு" else "Battery $level percent"
+        lastBatteryAnnouncementAt = SystemClock.elapsedRealtime()
+        tts?.setLanguage(announcementLocale)
+        applyVoiceSettings()
+        tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "battery_announcement")
+    }
+
+    fun speakBatteryTest(isTamil: Boolean, level: Int) {
+        if (!ready) return
+        val locale = if (isTamil) Locale("ta", "IN") else Locale.UK
+        val message = if (isTamil) "பேட்டரி $level விழுக்காடு" else "Battery $level percent"
+        tts?.setLanguage(locale)
+        applyVoiceSettings()
+        tts?.speak(message, TextToSpeech.QUEUE_ADD, null, "battery_test_${SystemClock.elapsedRealtime()}")
     }
 
     fun setRatePitch(rate: Int, pitch: Int) {
@@ -422,6 +461,10 @@ private fun TamilAccessApp() {
     var speechPitch by remember { mutableFloatStateOf(speechPrefs.getInt("speech_pitch", 50).toFloat()) }
     var speechReader by remember { mutableStateOf<EspeakBookReader?>(null) }
     var pageTurnSound by remember { mutableStateOf<PageTurnSound?>(null) }
+    var batteryAnnouncementEnabled by remember { mutableStateOf(speechPrefs.getBoolean("battery_announcement", false)) }
+    var batteryIntervalMinutes by remember { mutableIntStateOf(speechPrefs.getInt("battery_interval_minutes", 0)) }
+    var intervalMenuExpanded by remember { mutableStateOf(false) }
+    var voiceSettingsDialog by remember { mutableStateOf(false) }
     val isTa = language == Language.TA
     LaunchedEffect(language) { appPrefs.edit().putString("language", language.name).commit() }
     LaunchedEffect(dark) { appPrefs.edit().putBoolean("dark_theme", dark).commit() }
@@ -437,16 +480,23 @@ private fun TamilAccessApp() {
         val reader = EspeakBookReader(context, { spokenPage -> pageNumber = spokenPage }, { state -> speechState = state })
         speechReader = reader
         reader.setRatePitch(speechRate.toInt(), speechPitch.toInt())
+        reader.setBatteryAnnouncement(batteryAnnouncementEnabled, batteryIntervalMinutes)
         val pageSound = PageTurnSound()
         pageTurnSound = pageSound
         onDispose { reader.shutdown(); speechReader = null; pageSound.release(); pageTurnSound = null }
+    }
+
+    LaunchedEffect(batteryAnnouncementEnabled, batteryIntervalMinutes) {
+        speechPrefs.edit().putBoolean("battery_announcement", batteryAnnouncementEnabled)
+            .putInt("battery_interval_minutes", batteryIntervalMinutes).commit()
+        speechReader?.setBatteryAnnouncement(batteryAnnouncementEnabled, batteryIntervalMinutes)
     }
 
     BackHandler(enabled = true) {
         when {
             showExitDialog -> showExitDialog = false
             !nameSaved -> showExitDialog = true
-            page == Page.APPEARANCE || page == Page.ACCESSIBILITY -> page = Page.SETTINGS
+            page == Page.APPEARANCE || page == Page.ACCESSIBILITY || page == Page.PLAYBACK -> page = Page.SETTINGS
             page != Page.HOME -> page = Page.HOME
             else -> showExitDialog = true
         }
@@ -683,6 +733,12 @@ private fun TamilAccessApp() {
                                     Text(if (isTa) "PDF உரம் பிரித்தெடுத்தல் மற்றும் External OCR" else "PDF text extraction and External OCR", modifier = Modifier.padding(top = 6.dp))
                                 }
                             }
+                            Card(Modifier.fillMaxWidth().padding(vertical = 8.dp).clickable { page = Page.PLAYBACK }) {
+                                Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                                    Text(if (isTa) "வாசிப்பு அமைப்புகள்" else "Playback Settings", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                                    Text(if (isTa) "பேட்டரி அறிவிப்பு மற்றும் குரல் அமைப்புகள்" else "Battery announcements and voice settings", modifier = Modifier.padding(top = 6.dp))
+                                }
+                            }
                             Spacer(Modifier.height(18.dp))
                             Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}", fontWeight = FontWeight.SemiBold)
                             Slider(
@@ -707,6 +763,105 @@ private fun TamilAccessApp() {
                             Text(if (isTa) "இயல்புநிலை குரல்: eSpeak NG ஆண் குரல்" else "Default voice: eSpeak NG male voice", fontSize = 14.sp)
                             TextButton(onClick = { language = if (isTa) Language.EN else Language.TA }) { Text(if (isTa) "மொழி: தமிழ் (மாற்ற தட்டவும்)" else "Language: English (tap to change)") }
                         }
+
+                        Page.PLAYBACK -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
+                            TextButton(onClick = { page = Page.SETTINGS }) {
+                                Text(if (isTa) "அமைப்புகளுக்குத் திரும்பு" else "Back to Settings")
+                            }
+                            Text(if (isTa) "வாசிப்பு அமைப்புகள்" else "Playback Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(14.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = batteryAnnouncementEnabled,
+                                    onCheckedChange = { batteryAnnouncementEnabled = it },
+                                    modifier = Modifier.semantics {
+                                        contentDescription = if (isTa) "பேட்டரி அறிவிப்பு, ${if (batteryAnnouncementEnabled) "டிக் செய்யப்பட்டது" else "டிக் செய்யப்படவில்லை"}" else "Battery announcement, ${if (batteryAnnouncementEnabled) "checked" else "not checked"}"
+                                    }
+                                )
+                                Text(
+                                    if (isTa) "பேட்டரி அறிவிப்பு" else "Battery announcement",
+                                    modifier = Modifier.weight(1f).clickable { batteryAnnouncementEnabled = !batteryAnnouncementEnabled }
+                                )
+                            }
+                            if (batteryAnnouncementEnabled) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box {
+                                        OutlinedButton(onClick = { intervalMenuExpanded = true }) {
+                                            Text(if (isTa) {
+                                                when (batteryIntervalMinutes) {
+                                                    0 -> "எதுவும் இல்லை"
+                                                    in 1..60 -> "$batteryIntervalMinutes நிமிடம்"
+                                                    60 -> "1 மணி நேரம்"
+                                                    120 -> "2 மணி நேரம்"
+                                                    else -> "$batteryIntervalMinutes நிமிடம்"
+                                                }
+                                            } else {
+                                                when (batteryIntervalMinutes) {
+                                                    0 -> "None"
+                                                    in 1..60 -> "$batteryIntervalMinutes minutes"
+                                                    60 -> "1 hour"
+                                                    120 -> "2 hours"
+                                                    else -> "$batteryIntervalMinutes minutes"
+                                                }
+                                            })
+                                        }
+                                        DropdownMenu(expanded = intervalMenuExpanded, onDismissRequest = { intervalMenuExpanded = false }) {
+                                            DropdownMenuItem(text = { Text(if (isTa) "எதுவும் இல்லை" else "None") }, onClick = { batteryIntervalMinutes = 0; intervalMenuExpanded = false })
+                                            (1..60).forEach { minutes ->
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isTa) "$minutes நிமிடம்" else "$minutes minute${if (minutes == 1) "" else "s"}") },
+                                                    onClick = { batteryIntervalMinutes = minutes; intervalMenuExpanded = false }
+                                                )
+                                            }
+                                            DropdownMenuItem(text = { Text(if (isTa) "1 மணி நேரம்" else "1 hour") }, onClick = { batteryIntervalMinutes = 60; intervalMenuExpanded = false })
+                                            DropdownMenuItem(text = { Text(if (isTa) "2 மணி நேரம்" else "2 hours") }, onClick = { batteryIntervalMinutes = 120; intervalMenuExpanded = false })
+                                        }
+                                    }
+                                    OutlinedButton(onClick = { voiceSettingsDialog = true }) {
+                                        Text(if (isTa) "குரல் அமைப்புகள்" else "Voice settings")
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    val manager = context.getSystemService(android.content.Context.BATTERY_SERVICE) as? BatteryManager
+                                    val level = manager?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: 0
+                                    speechReader?.speakBatteryTest(isTa, level)
+                                }) {
+                                    Text(if (isTa) "குரலைச் சோதிக்கவும்" else "Test voice")
+                                }
+                            }
+                            if (voiceSettingsDialog) {
+                                AlertDialog(
+                                    onDismissRequest = { voiceSettingsDialog = false },
+                                    title = { Text(if (isTa) "குரல் அமைப்புகள்" else "Voice settings") },
+                                    text = {
+                                        Column {
+                                            Text(if (isTa) "eSpeak NG பேச்சு வேகம்: ${speechRate.toInt()}" else "eSpeak NG speech rate: ${speechRate.toInt()}")
+                                            Slider(value = speechRate, onValueChange = {
+                                                speechRate = it
+                                                speechPrefs.edit().putInt("speech_rate", it.toInt()).commit()
+                                                speechReader?.setRatePitch(it.toInt(), speechPitch.toInt())
+                                            }, valueRange = 0f..600f)
+                                            Text(if (isTa) "குரல் உயரம்: ${speechPitch.toInt()}" else "Voice pitch: ${speechPitch.toInt()}")
+                                            Slider(value = speechPitch, onValueChange = {
+                                                speechPitch = it
+                                                speechPrefs.edit().putInt("speech_pitch", it.toInt()).commit()
+                                                speechReader?.setRatePitch(speechRate.toInt(), it.toInt())
+                                            }, valueRange = 0f..100f)
+                                        }
+                                    },
+                                    confirmButton = {
+                                        TextButton(onClick = { voiceSettingsDialog = false }) {
+                                            Text(if (isTa) "முடிந்தது" else "Done")
+                                        }
+                                    }
+                                )
+                            }
+                        }
+
                         Page.ACCESSIBILITY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             TextButton(onClick = { page = Page.SETTINGS }) {
                                 Text(if (isTa) "அமைப்புகளுக்குத் திரும்பு" else "Back to Settings")
