@@ -168,7 +168,7 @@ private fun speechChunks(pages: List<String>, firstPage: Int = 0): List<SpeechCh
 }
 
 private class EspeakBookReader(
-    context: android.content.Context,
+    private val context: android.content.Context,
     private val onPage: (Int) -> Unit,
     private val onState: (String) -> Unit
 ) {
@@ -211,9 +211,10 @@ private class EspeakBookReader(
                                 val completedPage = chunks.getOrNull(index)?.page
                                 index++
                                 val nextPage = chunks.getOrNull(index)?.page
+                                val intervalMinutes = when (batteryIntervalMinutes) { 61 -> 60; 62 -> 120; else -> batteryIntervalMinutes }
                                 if (completedPage != null && nextPage != null && nextPage != completedPage &&
-                                    batteryAnnouncementEnabled && batteryIntervalMinutes > 0 &&
-                                    SystemClock.elapsedRealtime() - lastBatteryAnnouncementAt >= batteryIntervalMinutes * 60_000L) {
+                                    batteryAnnouncementEnabled && intervalMinutes > 0 &&
+                                    SystemClock.elapsedRealtime() - lastBatteryAnnouncementAt >= intervalMinutes * 60_000L) {
                                     speakBatteryAnnouncement()
                                 } else {
                                     speakCurrent()
@@ -234,8 +235,9 @@ private class EspeakBookReader(
     }
 
     fun setBatteryAnnouncement(enabled: Boolean, intervalMinutes: Int) {
+        if (enabled && !batteryAnnouncementEnabled) lastBatteryAnnouncementAt = SystemClock.elapsedRealtime()
         batteryAnnouncementEnabled = enabled
-        batteryIntervalMinutes = intervalMinutes.coerceIn(0, 120)
+        batteryIntervalMinutes = intervalMinutes.coerceIn(0, 62)
     }
 
     private fun speakBatteryAnnouncement() {
@@ -302,6 +304,7 @@ private class EspeakBookReader(
         chunks = speechChunks(pages, fromPage)
         index = 0
         lastPage = fromPage
+        lastBatteryAnnouncementAt = SystemClock.elapsedRealtime()
         paused = false
         resumeOffset = 0
         if (chunks.isEmpty()) { onState("complete"); return }
@@ -794,17 +797,15 @@ private fun TamilAccessApp() {
                                             Text(if (isTa) {
                                                 when (batteryIntervalMinutes) {
                                                     0 -> "எதுவும் இல்லை"
-                                                    in 1..60 -> "$batteryIntervalMinutes நிமிடம்"
-                                                    60 -> "1 மணி நேரம்"
-                                                    120 -> "2 மணி நேரம்"
+                                                    61 -> "1 மணி நேரம்"
+                                                    62 -> "2 மணி நேரம்"
                                                     else -> "$batteryIntervalMinutes நிமிடம்"
                                                 }
                                             } else {
                                                 when (batteryIntervalMinutes) {
                                                     0 -> "None"
-                                                    in 1..60 -> "$batteryIntervalMinutes minutes"
-                                                    60 -> "1 hour"
-                                                    120 -> "2 hours"
+                                                    61 -> "1 hour"
+                                                    62 -> "2 hours"
                                                     else -> "$batteryIntervalMinutes minutes"
                                                 }
                                             })
@@ -817,8 +818,8 @@ private fun TamilAccessApp() {
                                                     onClick = { batteryIntervalMinutes = minutes; intervalMenuExpanded = false }
                                                 )
                                             }
-                                            DropdownMenuItem(text = { Text(if (isTa) "1 மணி நேரம்" else "1 hour") }, onClick = { batteryIntervalMinutes = 60; intervalMenuExpanded = false })
-                                            DropdownMenuItem(text = { Text(if (isTa) "2 மணி நேரம்" else "2 hours") }, onClick = { batteryIntervalMinutes = 120; intervalMenuExpanded = false })
+                                            DropdownMenuItem(text = { Text(if (isTa) "1 மணி நேரம்" else "1 hour") }, onClick = { batteryIntervalMinutes = 61; intervalMenuExpanded = false })
+                                            DropdownMenuItem(text = { Text(if (isTa) "2 மணி நேரம்" else "2 hours") }, onClick = { batteryIntervalMinutes = 62; intervalMenuExpanded = false })
                                         }
                                     }
                                     OutlinedButton(onClick = { voiceSettingsDialog = true }) {
