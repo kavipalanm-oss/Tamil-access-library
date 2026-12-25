@@ -494,6 +494,9 @@ private fun TamilAccessApp() {
     var pageNumber by remember { mutableIntStateOf(currentBook?.let { readingPrefs.getInt("page_${it.filename}", 0).coerceAtLeast(0) } ?: 0) }
     var importMessage by remember { mutableStateOf("") }
     var importingPdf by remember { mutableStateOf(false) }
+    var ocrCurrentPage by remember { mutableIntStateOf(0) }
+    var ocrTotalPages by remember { mutableIntStateOf(0) }
+    var ocrCompletedText by remember { mutableStateOf("") }
     var ocrDownloading by remember { mutableStateOf(false) }
     var ocrDownloadMessage by remember { mutableStateOf("") }
     var externalOcrReady by remember { mutableStateOf(PdfOcrEngine.isLanguageDataInstalled(context)) }
@@ -568,7 +571,10 @@ private fun TamilAccessApp() {
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importScope.launch {
             importingPdf = true
-            importMessage = if (isTa) "PDF-ஐ External OCR மூலம் படிக்கிறது…" else "Reading PDF with External OCR…"
+            ocrCurrentPage = 0
+            ocrTotalPages = 0
+            ocrCompletedText = ""
+            importMessage = if (isTa) "OCR செய்ய சிறிது நேரம் ஆகலாம். தயவுசெய்து காத்திருக்கவும்." else "OCR may take some time. Please wait."
             try {
                 val original = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)) else null
@@ -578,11 +584,18 @@ private fun TamilAccessApp() {
                     context.contentResolver.openInputStream(uri)?.use { input -> source.outputStream().use { output -> input.copyTo(output) } }
                         ?: error("PDF கோப்பைத் திறக்க முடியவில்லை.")
                     try {
-                        PdfOcrEngine.extractText(context, source) { status ->
+                        PdfOcrEngine.extractText(context, source, { status ->
                             Handler(Looper.getMainLooper()).post { importMessage = status }
-                        }
+                        }, { current, total ->
+                            Handler(Looper.getMainLooper()).post {
+                                ocrCurrentPage = current
+                                ocrTotalPages = total
+                                importMessage = if (isTa) "பக்கம் $current / $total ஸ்கேன் ஆகிறது" else "Scanning page $current / $total"
+                            }
+                        })
                     } finally { source.delete() }
                 }
+                ocrCompletedText = text
                 saveOcrText(original, text)
             } catch (error: Exception) {
                 importMessage = error.message ?: "PDF-ஐ இம்போர்ட் செய்ய முடியவில்லை."
@@ -702,10 +715,10 @@ private fun TamilAccessApp() {
                                     pageNumber = pageNumber.coerceIn(0, (readerPages.size - 1).coerceAtLeast(0))
                                     page = Page.READER
                                 } else page = Page.LIBRARY
-                            }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "ரீடர்" else "Reader") }, label = { Text(if (isTa) "ரீடர்" else "Reader") })
-                            NavigationBarItem(page == Page.LIBRARY, { page = Page.LIBRARY }, icon = { Icon(Icons.Default.LibraryBooks, contentDescription = if (isTa) "லைப்ரரி" else "Library") }, label = { Text(if (isTa) "லைப்ரரி" else "Library") })
-                            NavigationBarItem(page == Page.ACCESSIBILITY, { page = Page.ACCESSIBILITY }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "OCR" else "OCR") }, label = { Text("OCR") })
-                            NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "செட்டிங்ஸ்" else "Settings") }, label = { Text(if (isTa) "செட்டிங்ஸ்" else "Settings") })
+                            }, icon = { Icon(Icons.Default.MenuBook, contentDescription = if (isTa) "ரீடர்" else "Reader") }, label = { Text(if (isTa) "வாசிப்பு" else "Reader") })
+                            NavigationBarItem(page == Page.LIBRARY, { page = Page.LIBRARY }, icon = { Icon(Icons.Default.LibraryBooks, contentDescription = if (isTa) "லைப்ரரி" else "Library") }, label = { Text(if (isTa) "நூலகம்" else "Library") })
+                            NavigationBarItem(page == Page.ACCESSIBILITY, { page = Page.ACCESSIBILITY }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "OCR" else "OCR") }, label = { Text(if (isTa) "எழுத்துணரி" else "OCR") })
+                            NavigationBarItem(page == Page.SETTINGS, { page = Page.SETTINGS }, icon = { Icon(Icons.Default.Settings, contentDescription = if (isTa) "செட்டிங்ஸ்" else "Settings") }, label = { Text(if (isTa) "அமைப்புகள்" else "Settings") })
                         }
                     },
                     floatingActionButton = {
@@ -722,9 +735,9 @@ private fun TamilAccessApp() {
                     when (page) {
                         Page.HOME -> Column(Modifier.fillMaxSize().padding(padding).padding(22.dp)) {
                             Text("Tamil Access Library", fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                            Text((if (isTa) "வணக்கம், " else "Hello, ") + userName, fontSize = 20.sp)
+                            Text((if (isTa) "வணக்கம் " else "Hello, ") + userName, fontSize = 20.sp)
                             Spacer(Modifier.height(22.dp))
-                            Text(if (isTa) "உங்கள் புத்தகங்களை நூலகத்தில் சேர்த்து வாசிக்கலாம்." else "Add your books to the library and read them.", fontSize = 18.sp)
+                            Text(if (isTa) "வாசிக்க தொடங்கலாம்" else "Let's start reading", fontSize = 18.sp)
                         }
                         Page.LIBRARY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             Text(if (isTa) "என் நூலகம்" else "My Library", fontSize = 26.sp, fontWeight = FontWeight.Bold)
@@ -963,23 +976,24 @@ private fun TamilAccessApp() {
                         }
 
                         Page.ACCESSIBILITY -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
-                            Button(
-                                onClick = { pdfPicker.launch(arrayOf("application/pdf")) },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                            ) { Text("சேமிப்பகத்திலிருந்து PDFஐ இம்போர்ட் செய்க.") }
-                            Button(
-                                onClick = { imagePicker.launch(arrayOf("image/*")) },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                            ) { Text("சேமிப்பகத்திலிருந்து படங்களை இம்போர்ட் செய்க.") }
-                            Button(
-                                onClick = { cameraCapture.launch(null) },
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                            ) { Text("கேமரா மூலம் புகைப்படம் எடுக்கவும்.") }
-                            if (importingPdf) {
-                                Text(importMessage, modifier = Modifier.padding(top = 12.dp))
-                            } else if (importMessage.isNotBlank()) {
-                                Text(importMessage, modifier = Modifier.padding(top = 12.dp))
+                            if (!importingPdf && ocrCompletedText.isBlank()) {
+                                Button(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text(if (isTa) "PDF கோப்பைத் தேர்ந்தெடுக்கவும்" else "Choose PDF file") }
+                                Button(onClick = { imagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text(if (isTa) "படங்களைத் தேர்ந்தெடுக்கவும்" else "Choose images") }
+                                Button(onClick = { cameraCapture.launch(null) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text(if (isTa) "கேமரா மூலம் படம் எடுக்கவும்" else "Take a photo") }
                             }
+                            if (importingPdf) {
+                                Text(if (isTa) "OCR செய்ய சிறிது நேரம் ஆகலாம்." else "OCR may take some time.", modifier = Modifier.padding(top = 12.dp))
+                                Text(if (ocrTotalPages > 0) (if (isTa) "பக்கம் $ocrCurrentPage / $ocrTotalPages ஸ்கேன் ஆகிறது" else "Scanning page $ocrCurrentPage / $ocrTotalPages") else importMessage, modifier = Modifier.padding(top = 12.dp))
+                                LinearProgressIndicator(progress = { if (ocrTotalPages > 0) ocrCurrentPage.toFloat() / ocrTotalPages else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                                Text(if (isTa) "OCR பின்னணியில் தொடர்ந்து நடக்கும். கிடைக்கும் உரையை வாசிக்கலாம்." else "OCR continues in the background. You can read available text.", modifier = Modifier.padding(top = 12.dp))
+                                Button(onClick = { importScope.coroutineContext.cancelChildren(); importingPdf = false; importMessage = if (isTa) "OCR நீக்கப்பட்டது" else "OCR cancelled" }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (isTa) "OCR-ஐ ரத்து செய்க" else "Cancel OCR") }
+                                Button(onClick = { }, enabled = false, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (isTa) "இடைநிறுத்து / தொடர்க (விரைவில்)" else "Pause / Resume (not available)") }
+                                Button(onClick = { if (ocrCompletedText.isNotBlank()) saveOcrText(if (isTa) "தற்காலிக OCR ஆவணம்" else "Temporary OCR document", ocrCompletedText) }, enabled = ocrCompletedText.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (isTa) "தற்காலிக ஆவணத்தைச் சேமிக்கவும்" else "Save temporary document") }
+                            } else if (ocrCompletedText.isNotBlank()) {
+                                Text(if (isTa) "OCR முடிந்தது. ஆவணம் நூலகத்தில் சேமிக்கப்பட்டுள்ளது." else "OCR finished. The document is saved in your library.", modifier = Modifier.padding(top = 12.dp))
+                                Button(onClick = { saveOcrText(if (isTa) "OCR ஆவணம்" else "OCR document", ocrCompletedText) }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) { Text(if (isTa) "ஆவணத்தைச் சேமிக்கவும்" else "Save document") }
+                                Button(onClick = { val item = books.lastOrNull(); if (item != null) { currentBook = item; readerPages = pagesOf(ocrCompletedText); pageNumber = 0; page = Page.READER } }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (isTa) "இப்போதே படி" else "Read now") }
+                            } else if (importMessage.isNotBlank()) Text(importMessage, modifier = Modifier.padding(top = 12.dp))
                         }
                         Page.APPEARANCE -> Column(Modifier.fillMaxSize().padding(padding).padding(20.dp)) {
                             TextButton(onClick = { page = Page.SETTINGS }) {
