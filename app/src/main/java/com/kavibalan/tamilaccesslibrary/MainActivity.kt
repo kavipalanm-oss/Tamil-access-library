@@ -912,9 +912,8 @@ private fun TamilAccessApp() {
                                 }
                             }
                             Spacer(Modifier.height(18.dp))
-                            Text("Speech Rate ${speechRate.toInt()}%", fontWeight = FontWeight.SemiBold)
                             Slider(
-                                modifier = Modifier.semantics { contentDescription = "Speech Rate ${speechRate.toInt()}% Slider" },
+                                modifier = Modifier.semantics { contentDescription = "Speech rate ${speechRate.toInt()} percent slider" },
                                 value = speechRate,
                                 onValueChange = {
                                     speechRate = it
@@ -923,9 +922,8 @@ private fun TamilAccessApp() {
                                 },
                                 valueRange = 0f..600f
                             )
-                            Text("Pitch ${speechPitch.toInt()}%", fontWeight = FontWeight.SemiBold)
                             Slider(
-                                modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()}% Slider" },
+                                modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()} percent slider" },
                                 value = speechPitch,
                                 onValueChange = {
                                     speechPitch = it
@@ -1039,14 +1037,12 @@ private fun TamilAccessApp() {
                                     title = { Text(if (isTa) "குரல் அமைப்புகள்" else "Voice settings") },
                                     text = {
                                         Column {
-                                            Text("Speech Rate ${speechRate.toInt()}%")
-                                            Slider(modifier = Modifier.semantics { contentDescription = "Speech Rate ${speechRate.toInt()}% Slider" }, value = speechRate, onValueChange = {
+                                            Slider(modifier = Modifier.semantics { contentDescription = "Speech rate ${speechRate.toInt()} percent slider" }, value = speechRate, onValueChange = {
                                                 speechRate = it
                                                 speechPrefs.edit().putInt("speech_rate", it.toInt()).commit()
                                                 speechReader?.setRatePitch(it.toInt(), speechPitch.toInt())
                                             }, valueRange = 0f..600f)
-                                            Text("Pitch ${speechPitch.toInt()}%")
-                                            Slider(modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()}% Slider" }, value = speechPitch, onValueChange = {
+                                            Slider(modifier = Modifier.semantics { contentDescription = "Pitch ${speechPitch.toInt()} percent slider" }, value = speechPitch, onValueChange = {
                                                 speechPitch = it
                                                 speechPrefs.edit().putInt("speech_pitch", it.toInt()).commit()
                                                 speechReader?.setRatePitch(speechRate.toInt(), it.toInt())
