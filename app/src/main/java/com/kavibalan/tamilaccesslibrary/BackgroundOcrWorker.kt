@@ -43,14 +43,19 @@ class BackgroundOcrWorker(
                 applicationContext,
                 source,
                 onProgress = { status -> updateNotification(status, 0, 0) },
-                beforePage = {
+                beforePage = { page, total ->
                     while (applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                             .getBoolean("paused_$jobId", false)) {
-                        updateNotification("OCR இடைநிறுத்தப்பட்டுள்ளது", 0, 0)
+                        updateNotification("OCR இடைநிறுத்தப்பட்டுள்ளது", page - 1, total)
                         Thread.sleep(400)
                         if (isStopped) throw InterruptedException("OCR cancelled")
                     }
                     if (isStopped) throw InterruptedException("OCR cancelled")
+                    runBlocking {
+                        setProgress(workDataOf(KEY_CURRENT to page, KEY_TOTAL to total, KEY_STATUS to "scanning"))
+                    }
+                    updateNotification("பக்கம் $page சாய்வு $total ஸ்கேன் ஆகிறது", page - 1, total)
+                    speech.announce(page, total)
                 },
                 onPage = { page, total, text ->
                     val pageFile = File(pagesDir, "page_${page.toString().padStart(5, '0')}.txt")
@@ -59,8 +64,7 @@ class BackgroundOcrWorker(
                     runBlocking {
                         setProgress(workDataOf(KEY_CURRENT to page, KEY_TOTAL to total, KEY_STATUS to "running"))
                     }
-                    updateNotification("பக்கம் $page / $total முடிந்தது", page, total)
-                    speech.announce(page, total)
+                    updateNotification("பக்கம் $page சாய்வு $total முடிந்தது", page, total)
                 }
             )
             val finalFile = File(jobDir, "completed.txt")
@@ -132,24 +136,19 @@ class BackgroundOcrWorker(
 
     private class ProgressSpeech(context: Context) {
         private val ready = CountDownLatch(1)
+        @Volatile private var engineReady = false
         private var tts: TextToSpeech? = null
         init {
-            tts = TextToSpeech(context.applicationContext, { ready.countDown() }, context.packageName)
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {}
-                override fun onDone(utteranceId: String?) { synchronized(this@ProgressSpeech) { speaking?.countDown(); speaking = null } }
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) { synchronized(this@ProgressSpeech) { speaking?.countDown(); speaking = null } }
-            })
+            // Use the app-bundled eSpeak NG engine; do not fall back to Android system voices.
+            tts = TextToSpeech(context.applicationContext, { status ->
+                engineReady = status == TextToSpeech.SUCCESS
+                ready.countDown()
+            }, context.packageName)
         }
-        @Volatile private var speaking: CountDownLatch? = null
         fun announce(page: Int, total: Int) {
-            if (!ready.await(8, TimeUnit.SECONDS)) return
-            val latch = CountDownLatch(1)
-            synchronized(this) { speaking = latch }
+            if (!ready.await(8, TimeUnit.SECONDS) || !engineReady) return
             tts?.language = Locale("ta", "IN")
-            tts?.speak("பக்கம் $page ஸ்லாஷ் $total ஸ்கேன் ஆகிறது", TextToSpeech.QUEUE_FLUSH, null, "ocr_progress_$page")
-            latch.await(12, TimeUnit.SECONDS)
+            tts?.speak("பக்கம் $page சாய்வு $total ஸ்கேன் ஆகிறது", TextToSpeech.QUEUE_ADD, null, "ocr_progress_$page")
         }
         fun close() { tts?.stop(); tts?.shutdown(); tts = null }
     }

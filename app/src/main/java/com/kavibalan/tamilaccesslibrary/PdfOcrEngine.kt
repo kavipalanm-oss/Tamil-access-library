@@ -32,7 +32,7 @@ internal object PdfOcrEngine {
         context: Context,
         pdfFile: File,
         onProgress: (String) -> Unit = {},
-        beforePage: () -> Unit = {},
+        beforePage: (pageNumber: Int, totalPages: Int) -> Unit = { _, _ -> },
         onPage: (pageNumber: Int, totalPages: Int, text: String) -> Unit = { _, _, _ -> }
     ): String {
         require(pdfFile.isFile && pdfFile.length() > 0L) { "PDF கோப்பு காலியாக உள்ளது." }
@@ -65,8 +65,8 @@ internal object PdfOcrEngine {
             try {
                 val renderBlock: (PdfRenderer?) -> Unit = { renderer ->
                     for (index in 0 until total) {
-                        beforePage()
-                        onProgress("பக்கம் ${index + 1} / $total ஸ்கேன் ஆகிறது")
+                        beforePage(index + 1, total)
+                        onProgress("பக்கம் ${index + 1} சாய்வு $total ஸ்கேன் ஆகிறது")
                         val text = embedded[index] ?: run {
                             val page = renderer!!.openPage(index)
                             val bitmap = try {
@@ -108,11 +108,11 @@ internal object PdfOcrEngine {
     fun extractImageText(context: Context, bitmap: Bitmap, onProgress: (String) -> Unit = {}): String {
         ensureModel(context, "tam")
         ensureModel(context, "eng")
-        onProgress("External OCR படத்தைப் படிக்கிறது…")
+        onProgress("படத்தை OCR மூலம் படிக்கிறது…")
         val tess = TessBaseAPI()
         check(tess.init(File(context.filesDir, DATA_DIR).absolutePath, "tam+eng")) {
             tess.recycle()
-            "External OCR-ஐ தொடங்க முடியவில்லை. மொழித் தரவை மீண்டும் பதிவிறக்கவும்."
+            "OCR-ஐ தொடங்க முடியவில்லை. மொழித் தரவை மீண்டும் பதிவிறக்கவும்."
         }
         return try {
             val prepared = improveForOcr(bitmap)

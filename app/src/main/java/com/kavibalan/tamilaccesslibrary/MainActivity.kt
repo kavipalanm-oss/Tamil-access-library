@@ -600,7 +600,7 @@ private fun TamilAccessApp() {
             showExitDialog -> showExitDialog = false
             page == Page.READER -> {
                 page = previousPage
-                if (previousPage == Page.ACCESSIBILITY && activeOcrJobId != null && ocrStatus == "running") showOcrDialog = true
+                if (previousPage == Page.ACCESSIBILITY && activeOcrJobId != null && ocrStatus in listOf("running", "completed", "failed")) showOcrDialog = true
                 readingFromOcr = false
             }
             !nameSaved -> showExitDialog = true
@@ -1062,13 +1062,13 @@ private fun TamilAccessApp() {
                             Text(if (isTa) "எழுத்துணரி" else "OCR", fontSize = 23.sp, fontWeight = FontWeight.Bold)
                             if (!showOcrDialog && !importingPdf) {
                                 Button(onClick = { pdfPicker.launch(arrayOf("application/pdf")) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                    Text(if (isTa) "PDF-ஐத் தேர்ந்தெடுக்கவும்" else "Import PDF")
+                                    Text(if (isTa) "சேமிப்பகத்திலிருந்து PDFஐ இம்போர்ட் செய்க" else "Import PDF from storage")
                                 }
                                 Button(onClick = { imagePicker.launch(arrayOf("image/*")) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                    Text(if (isTa) "படத்தைத் தேர்ந்தெடுக்கவும்" else "Import Image")
+                                    Text(if (isTa) "சேமிப்பகத்திலிருந்து படங்களை இம்போர்ட் செய்க" else "Import images from storage")
                                 }
                                 Button(onClick = { cameraCapture.launch(null) }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                    Text(if (isTa) "கேமரா மூலம் படம் எடுக்கவும்" else "Capture Image with Camera")
+                                    Text(if (isTa) "கேமரா மூலம் புகைப்படம் எடுக்கவும்" else "Take a photo with camera")
                                 }
                             }
                             if (importingPdf) Text(importMessage.ifBlank { if (isTa) "OCR செயல்படுகிறது. காத்திருக்கவும்." else "OCR is processing. Please wait." }, modifier = Modifier.padding(top = 12.dp))
@@ -1079,8 +1079,9 @@ private fun TamilAccessApp() {
                                     title = { Text(if (isTa) "PDF எழுத்துணரி" else "PDF OCR") },
                                     text = {
                                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (ocrStatus == "running") Text(if (isTa) "இந்த PDF-ஐ OCR செய்யக் கொஞ்ச நேரம் ஆகலாம். கீழே உள்ள ‘இப்போதே படி’ பட்டனை அழுத்தி, OCR நடக்கும்போதே படிக்கலாம். OCR பின்னணியில் தொடர்ந்து நடக்கும்." else "This PDF may take a little time to OCR. Select Read Now below to read while OCR continues in the background.")
                                             Text(when (ocrStatus) {
-                                                "running" -> if (isTa) "பக்கம் $ocrProgress / $ocrTotal ஸ்கேன் ஆகிறது." else "Scanning page $ocrProgress of $ocrTotal."
+                                                "running" -> if (isTa) "பக்கம் $ocrProgress சாய்வு $ocrTotal ஸ்கேன் ஆகிறது." else "Scanning page $ocrProgress of $ocrTotal."
                                                 "completed" -> if (isTa) "எழுத்துணரி வெற்றிகரமாக முடிந்தது." else "OCR completed successfully."
                                                 "failed" -> if (isTa) "எழுத்துணரியில் பிழை ஏற்பட்டது." else "OCR failed."
                                                 else -> if (isTa) "எழுத்துணரி தயாராகிறது." else "Preparing OCR."
@@ -1093,7 +1094,7 @@ private fun TamilAccessApp() {
                                                         val snapshot = withContext(Dispatchers.IO) { ocrPageTexts.joinToString(System.lineSeparator() + System.lineSeparator()) }
                                                         if (snapshot.isNotBlank()) saveOcrText(if (isTa) "$activeOcrTitle (தற்காலிக ஆவணம்)" else "$activeOcrTitle (Temporary)", snapshot)
                                                     }
-                                                }, modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தற்காலிக உரையைச் சேமிக்கவும்" else "Save Temporary Text") }
+                                                }, modifier = Modifier.fillMaxWidth()) { Text(if (isTa) "தற்காலிக ஆவணத்தை சேமிக்கவும்" else "Save Temporary Document") }
                                                 OutlinedButton(onClick = {
                                                     val id = activeOcrJobId
                                                     if (id != null) {
@@ -1102,7 +1103,7 @@ private fun TamilAccessApp() {
                                                         ocrPaused = next
                                                     }
                                                 }, modifier = Modifier.fillMaxWidth()) {
-                                                    Text(if (ocrPaused) { if (isTa) "OCR-ஐத் தொடரவும்" else "Resume OCR" } else { if (isTa) "OCR-ஐ இடைநிறுத்தவும்" else "Pause OCR" })
+                                                    Text(if (ocrPaused) { if (isTa) "OCR தொடர்க" else "Resume OCR" } else { if (isTa) "OCR இடைநிறுத்துக" else "Pause OCR" })
                                                 }
                                                 Button(onClick = {
                                                     readerPages = ocrPageTexts
@@ -1114,7 +1115,7 @@ private fun TamilAccessApp() {
                                                     page = Page.READER
                                                 }, modifier = Modifier.fillMaxWidth()) {
                                                     Icon(Icons.Default.PlayArrow, contentDescription = null)
-                                                    Text(if (isTa) "இப்போதே படிக்கவும்" else "Read Now")
+                                                    Text(if (isTa) "இப்போதே படி" else "Read Now")
                                                 }
                                             }
                                         }
