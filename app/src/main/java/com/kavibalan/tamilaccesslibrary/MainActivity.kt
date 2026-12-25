@@ -53,6 +53,7 @@ import kotlin.math.exp
 import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.withContext
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY, PLAYBACK }
