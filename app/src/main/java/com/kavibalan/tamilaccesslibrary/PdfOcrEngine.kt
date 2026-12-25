@@ -31,7 +31,8 @@ internal object PdfOcrEngine {
     fun extractText(
         context: Context,
         pdfFile: File,
-        onProgress: (String) -> Unit = {}
+        onProgress: (String) -> Unit = {},
+        onPageProgress: (Int, Int) -> Unit = { _, _ -> }
     ): String {
         require(pdfFile.isFile && pdfFile.length() > 0L) { "PDF கோப்பு காலியாக உள்ளது." }
         PDFBoxResourceLoader.init(context.applicationContext)
@@ -40,8 +41,11 @@ internal object PdfOcrEngine {
         val pagesNeedingOcr = mutableListOf<Int>()
         PDDocument.load(pdfFile).use { document ->
             require(!document.isEncrypted) { "கடவுச்சொல் பாதுகாப்புள்ள PDF-ஐ இப்போது திறக்க முடியவில்லை." }
-            for (pageIndex in 0 until document.numberOfPages) {
-                onProgress("PDF உரையைப் படிக்கிறது: ${pageIndex + 1}/${document.numberOfPages}")
+            val totalPages = document.numberOfPages
+            require(totalPages > 0) { "இந்த PDF-ல் பக்கங்கள் இல்லை." }
+            onPageProgress(0, totalPages)
+            for (pageIndex in 0 until totalPages) {
+                onProgress("PDF உரையைப் படிக்கிறது: ${pageIndex + 1}/$totalPages")
                 val stripper = PDFTextStripper().apply {
                     startPage = pageIndex + 1
                     endPage = pageIndex + 1
@@ -54,6 +58,7 @@ internal object PdfOcrEngine {
                     pageTexts.add("")
                     pagesNeedingOcr.add(pageIndex)
                 }
+                onPageProgress(pageIndex + 1, totalPages)
             }
         }
 
