@@ -23,6 +23,18 @@ import java.net.URL
  *
  * OCR models are downloaded once into app-private storage. No book content is uploaded.
  */
+internal class OcrControl {
+    @Volatile private var paused = false
+    @Volatile private var cancelled = false
+    fun pause() { paused = true }
+    fun resume() { paused = false }
+    fun cancel() { cancelled = true; paused = false }
+    fun checkpoint() {
+        while (paused && !cancelled) Thread.sleep(100)
+        if (cancelled || Thread.currentThread().isInterrupted) throw java.util.concurrent.CancellationException("OCR_CANCELLED")
+    }
+}
+
 internal object PdfOcrEngine {
     private const val DATA_DIR = "tesseract"
     private const val MODEL_BASE =
@@ -32,19 +44,23 @@ internal object PdfOcrEngine {
         context: Context,
         pdfFile: File,
         onProgress: (String) -> Unit = {},
-        onPageProgress: (Int, Int) -> Unit = { _, _ -> }
+        onPageProgress: (Int, Int) -> Unit = { _, _ -> },
+        control: OcrControl? = null,
+        onPartialText: (String) -> Unit = {}
     ): String {
         require(pdfFile.isFile && pdfFile.length() > 0L) { "PDF கோப்பு காலியாக உள்ளது." }
         PDFBoxResourceLoader.init(context.applicationContext)
 
         val pageTexts = mutableListOf<String>()
         val pagesNeedingOcr = mutableListOf<Int>()
+        var completedPages = 0
         PDDocument.load(pdfFile).use { document ->
             require(!document.isEncrypted) { "கடவுச்சொல் பாதுகாப்புள்ள PDF-ஐ இப்போது திறக்க முடியவில்லை." }
             val totalPages = document.numberOfPages
             require(totalPages > 0) { "இந்த PDF-ல் பக்கங்கள் இல்லை." }
             onPageProgress(0, totalPages)
             for (pageIndex in 0 until totalPages) {
+                control?.checkpoint()
                 onProgress("PDF உரையைப் படிக்கிறது: ${pageIndex + 1}/$totalPages")
                 val stripper = PDFTextStripper().apply {
                     startPage = pageIndex + 1
@@ -54,11 +70,13 @@ internal object PdfOcrEngine {
                 val extracted = stripper.getText(document)
                 if (isUsableText(extracted)) {
                     pageTexts.add(extracted)
+                    completedPages++
+                    onPageProgress(completedPages, totalPages)
                 } else {
                     pageTexts.add("")
                     pagesNeedingOcr.add(pageIndex)
                 }
-                onPageProgress(pageIndex + 1, totalPages)
+                onPartialText(pageTexts.joinToString("\n\n").trim())
             }
         }
 
@@ -82,6 +100,7 @@ internal object PdfOcrEngine {
             ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
                 PdfRenderer(descriptor).use { renderer ->
                     for (pageIndex in pagesNeedingOcr) {
+                        control?.checkpoint()
                         onProgress("External OCR வாசிக்கிறது: ${pageIndex + 1}/${renderer.pageCount}")
                         val page = renderer.openPage(pageIndex)
                         val bitmap = try {
@@ -101,6 +120,9 @@ internal object PdfOcrEngine {
                             tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
                             tess.setImage(prepared)
                             pageTexts[pageIndex] = tess.getUTF8Text().orEmpty()
+                            completedPages++
+                            onPageProgress(completedPages, renderer.pageCount)
+                            onPartialText(pageTexts.joinToString("\n\n").trim())
                         } finally {
                             if (prepared !== bitmap) prepared.recycle()
                             bitmap.recycle()
@@ -117,7 +139,8 @@ internal object PdfOcrEngine {
         return result
     }
 
-    fun extractImageText(context: Context, bitmap: Bitmap, onProgress: (String) -> Unit = {}): String {
+    fun extractImageText(context: Context, bitmap: Bitmap, onProgress: (String) -> Unit = {}, control: OcrControl? = null): String {
+        control?.checkpoint()
         ensureModel(context, "tam")
         ensureModel(context, "eng")
         onProgress("External OCR படத்தைப் படிக்கிறது…")
@@ -127,6 +150,7 @@ internal object PdfOcrEngine {
             "External OCR-ஐ தொடங்க முடியவில்லை. மொழித் தரவை மீண்டும் பதிவிறக்கவும்."
         }
         return try {
+            control?.checkpoint()
             val prepared = improveForOcr(bitmap)
             try {
                 tess.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO)
