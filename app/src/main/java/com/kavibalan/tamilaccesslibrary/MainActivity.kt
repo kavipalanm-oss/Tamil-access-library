@@ -54,6 +54,8 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private enum class Page { HOME, READER, LIBRARY, SETTINGS, APPEARANCE, ACCESSIBILITY, PLAYBACK }
@@ -198,6 +200,10 @@ private class EspeakBookReader(
         tts = TextToSpeech(context.applicationContext, { status ->
             ready = status == TextToSpeech.SUCCESS
             if (ready) {
+                tts?.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build())
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) { handler.post { onState("speaking") } }
                     override fun onDone(utteranceId: String?) {
@@ -498,6 +504,11 @@ private fun TamilAccessApp() {
     var ocrCurrentPage by remember { mutableIntStateOf(0) }
     var ocrTotalPages by remember { mutableIntStateOf(0) }
     var ocrCompletedText by remember { mutableStateOf("") }
+    var ocrPaused by remember { mutableStateOf(false) }
+    var ocrControl by remember { mutableStateOf<OcrControl?>(null) }
+    var ocrJob by remember { mutableStateOf<Job?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var playButtonDebouncing by remember { mutableStateOf(false) }
     var ocrDownloading by remember { mutableStateOf(false) }
     var ocrDownloadMessage by remember { mutableStateOf("") }
     var externalOcrReady by remember { mutableStateOf(PdfOcrEngine.isLanguageDataInstalled(context)) }
@@ -570,8 +581,11 @@ private fun TamilAccessApp() {
     }
 
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importScope.launch {
+        if (uri != null) {
+            ocrControl = OcrControl()
+            ocrJob = importScope.launch {
             importingPdf = true
+            ocrPaused = false
             ocrCurrentPage = 0
             ocrTotalPages = 0
             ocrCompletedText = ""
@@ -593,14 +607,19 @@ private fun TamilAccessApp() {
                                 ocrTotalPages = total
                                 importMessage = if (isTa) "பக்கம் $current / $total ஸ்கேன் ஆகிறது" else "Scanning page $current / $total"
                             }
+                        }, ocrControl, { partial ->
+                            Handler(Looper.getMainLooper()).post { ocrCompletedText = partial }
                         })
                     } finally { source.delete() }
                 }
                 ocrCompletedText = text
                 saveOcrText(original, text)
+            } catch (error: java.util.concurrent.CancellationException) {
+                // Cancelled OCR is announced with a transient snackbar.
             } catch (error: Exception) {
                 importMessage = error.message ?: "PDF-ஐ இம்போர்ட் செய்ய முடியவில்லை."
-            } finally { importingPdf = false }
+            } finally { importingPdf = false; ocrPaused = false; ocrJob = null; ocrControl = null }
+            }
         }
     }
 
@@ -707,6 +726,7 @@ private fun TamilAccessApp() {
                 }
             } else {
                 Scaffold(
+                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
                         NavigationBar {
                             NavigationBarItem(page == Page.HOME, { page = Page.HOME }, icon = { Icon(Icons.Default.Home, contentDescription = if (isTa) "முகப்பு" else "Home") }, label = { Text(if (isTa) "முகப்பு" else "Home") })
@@ -796,8 +816,12 @@ private fun TamilAccessApp() {
                                 }, enabled = pageNumber > 0, modifier = Modifier.semantics { contentDescription = if (isTa) "முந்தைய பக்கம்" else "Previous page" }) { Icon(Icons.Default.SkipPrevious, contentDescription = null, modifier = Modifier.size(34.dp)) }
                                 IconButton(
                                     onClick = {
-                                        if (speechState == "speaking" || speechState == "loading" || speechState == "paused") speechReader?.stop()
-                                        else speechReader?.play(readerPages, pageNumber, isTa)
+                                        if (!playButtonDebouncing) {
+                                            playButtonDebouncing = true
+                                            if (speechState == "speaking" || speechState == "loading" || speechState == "paused") speechReader?.stop()
+                                            else speechReader?.play(readerPages, pageNumber, isTa)
+                                            importScope.launch { delay(500); playButtonDebouncing = false }
+                                        }
                                     },
                                     modifier = Modifier.semantics { contentDescription = if (isTa) "வாசிப்பை தொடங்கு அல்லது நிறுத்து" else "Play or stop reading" }
                                 ) { Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(38.dp)) }
@@ -987,8 +1011,17 @@ private fun TamilAccessApp() {
                                 Text(if (ocrTotalPages > 0) (if (isTa) "பக்கம் $ocrCurrentPage / $ocrTotalPages ஸ்கேன் ஆகிறது" else "Scanning page $ocrCurrentPage / $ocrTotalPages") else importMessage, modifier = Modifier.padding(top = 12.dp))
                                 LinearProgressIndicator(progress = { if (ocrTotalPages > 0) ocrCurrentPage.toFloat() / ocrTotalPages else 0f }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                                 Text(if (isTa) "OCR பின்னணியில் தொடர்ந்து நடக்கும். கிடைக்கும் உரையை வாசிக்கலாம்." else "OCR continues in the background. You can read available text.", modifier = Modifier.padding(top = 12.dp))
-                                Button(onClick = { importScope.coroutineContext.cancelChildren(); importingPdf = false; importMessage = if (isTa) "OCR நீக்கப்பட்டது" else "OCR cancelled" }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (isTa) "OCR-ஐ ரத்து செய்க" else "Cancel OCR") }
-                                Button(onClick = { }, enabled = false, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (isTa) "இடைநிறுத்து / தொடர்க (விரைவில்)" else "Pause / Resume (not available)") }
+                                Button(onClick = {
+                                    ocrControl?.cancel()
+                                    ocrJob?.cancel()
+                                    importingPdf = false
+                                    ocrPaused = false
+                                    importScope.launch { snackbarHostState.showSnackbar(if (isTa) "OCR நீக்கப்பட்டது" else "OCR cancelled") }
+                                }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp)) { Text(if (isTa) "OCR-ஐ ரத்து செய்க" else "Cancel OCR") }
+                                Button(onClick = {
+                                    if (ocrPaused) { ocrControl?.resume(); ocrPaused = false }
+                                    else { ocrControl?.pause(); ocrPaused = true }
+                                }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (ocrPaused) (if (isTa) "OCR-ஐ மீண்டும் தொடர்க" else "Resume OCR") else (if (isTa) "OCR-ஐ இடைநிறுத்து" else "Pause OCR")) }
                                 Button(onClick = { if (ocrCompletedText.isNotBlank()) importScope.launch { saveOcrText(if (isTa) "தற்காலிக OCR ஆவணம்" else "Temporary OCR document", ocrCompletedText) } }, enabled = ocrCompletedText.isNotBlank(), modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) { Text(if (isTa) "தற்காலிக ஆவணத்தைச் சேமிக்கவும்" else "Save temporary document") }
                             } else if (ocrCompletedText.isNotBlank()) {
                                 Text(if (isTa) "OCR முடிந்தது. ஆவணம் நூலகத்தில் சேமிக்கப்பட்டுள்ளது." else "OCR finished. The document is saved in your library.", modifier = Modifier.padding(top = 12.dp))
