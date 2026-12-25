@@ -82,6 +82,7 @@ class BackgroundOcrWorker(
             runBlocking {
                 setProgress(workDataOf(KEY_CURRENT to pageTexts.size, KEY_TOTAL to pageTexts.size, KEY_STATUS to "completed"))
             }
+            speech.awaitFinalAnnouncement()
             updateNotification("OCR வெற்றிகரமாக செய்யப்பட்டது", pageTexts.size, pageTexts.size, true)
             Result.success(workDataOf(KEY_RESULT_FILE to finalFile.absolutePath, KEY_BOOK_FILE to libraryFileName, KEY_TITLE to title))
         } catch (error: InterruptedException) {
@@ -136,7 +137,9 @@ class BackgroundOcrWorker(
 
     private class ProgressSpeech(context: Context) {
         private val ready = CountDownLatch(1)
+        private val finalAnnouncementDone = CountDownLatch(1)
         @Volatile private var engineReady = false
+        @Volatile private var finalUtteranceId: String? = null
         private var tts: TextToSpeech? = null
         init {
             // Use the app-bundled eSpeak NG engine; do not fall back to Android system voices.
@@ -144,11 +147,29 @@ class BackgroundOcrWorker(
                 engineReady = status == TextToSpeech.SUCCESS
                 ready.countDown()
             }, context.packageName)
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (utteranceId != null && utteranceId == finalUtteranceId) finalAnnouncementDone.countDown()
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (utteranceId != null && utteranceId == finalUtteranceId) finalAnnouncementDone.countDown()
+                }
+                override fun onError(utteranceId: String?, errorCode: Int) {
+                    if (utteranceId != null && utteranceId == finalUtteranceId) finalAnnouncementDone.countDown()
+                }
+            })
         }
         fun announce(page: Int, total: Int) {
             if (!ready.await(8, TimeUnit.SECONDS) || !engineReady) return
             tts?.language = Locale("ta", "IN")
-            tts?.speak("பக்கம் $page சாய்வு $total ஸ்கேன் ஆகிறது", TextToSpeech.QUEUE_ADD, null, "ocr_progress_$page")
+            val utteranceId = "ocr_progress_$page"
+            if (page == total) finalUtteranceId = utteranceId
+            tts?.speak("பக்கம் $page சாய்வு $total ஸ்கேன் ஆகிறது", TextToSpeech.QUEUE_ADD, null, utteranceId)
+        }
+        fun awaitFinalAnnouncement() {
+            if (engineReady && finalUtteranceId != null) finalAnnouncementDone.await(2, TimeUnit.MINUTES)
         }
         fun close() { tts?.stop(); tts?.shutdown(); tts = null }
     }
